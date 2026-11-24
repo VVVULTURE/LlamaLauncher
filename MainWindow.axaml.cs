@@ -23,24 +23,28 @@ public partial class MainWindow : Window
 
         _logScroller = this.FindControl<ScrollViewer>("LogScroller");
         DataContext = _viewModel;
-        _viewModel.ConfirmOpenCodeSync = ConfirmOpenCodeSyncAsync;
+        _viewModel.ConfirmConfigSync = ConfirmConfigSyncAsync;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.Initialize();
     }
 
-    /// <summary>Warns that opencode.json will be rewritten, shows what changes, and returns the user's choice.</summary>
-    private async Task<bool> ConfirmOpenCodeSyncAsync(string path, string summary)
+    /// <summary>
+    /// Warns that agent config files (opencode.json and/or Claude Code's settings.json)
+    /// will be rewritten, shows what changes, and returns the user's choice.
+    /// </summary>
+    private async Task<bool> ConfirmConfigSyncAsync(string paths, string summary)
     {
         var proceed = false;
 
         var message = new TextBlock
         {
             TextWrapping = TextWrapping.Wrap,
-            Text = "LlamaLauncher will update your OpenCode config for the model being " +
-                   "launched (provider, model entry, context, and active model) and apply " +
-                   "your agent-tool selections. Existing MCP entries keep their settings; " +
-                   "unchecked servers are disabled, not deleted." +
-                   Environment.NewLine + Environment.NewLine + path
+            Text = "LlamaLauncher will point your coding agents at this model. OpenCode gets " +
+                   "its provider, model entry, context, active model, and agent-tool selections " +
+                   "(unchecked MCP servers are disabled, not deleted). Claude Code gets the " +
+                   "server URL, model name, and context window in its settings \"env\" block; " +
+                   "its other settings are kept, and Restore Anthropic undoes it." +
+                   Environment.NewLine + Environment.NewLine + paths
         };
 
         var details = new TextBlock
@@ -50,12 +54,12 @@ public partial class MainWindow : Window
             Text = summary
         };
 
-        var update = new Button { Content = "Update opencode.json", IsDefault = true };
+        var update = new Button { Content = "Update", IsDefault = true };
         var skip = new Button { Content = "Skip" };
 
         var dialog = new Window
         {
-            Title = "Update OpenCode config?",
+            Title = "Update agent configs?",
             Width = 480,
             SizeToContent = SizeToContent.Height,
             CanResize = false,
@@ -86,11 +90,25 @@ public partial class MainWindow : Window
         return proceed;
     }
 
-    /// <summary>Asks for confirmation when YOLO-DANGEROUS is switched on; reverts it if declined.</summary>
+    /// <summary>Asks for confirmation when OpenCode YOLO-DANGEROUS is switched on; reverts it if declined.</summary>
     private async void YoloDangerous_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not CheckBox { IsChecked: true }) return;
+        if (!await ConfirmYoloAsync("OpenCode", "opencode.json"))
+            _viewModel.YoloDangerous = false;
+    }
 
+    /// <summary>Asks for confirmation when Claude Code YOLO-DANGEROUS is switched on; reverts it if declined.</summary>
+    private async void ClaudeCodeYolo_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox { IsChecked: true }) return;
+        if (!await ConfirmYoloAsync("Claude Code", "Claude Code's settings.json"))
+            _viewModel.ClaudeCodeYolo = false;
+    }
+
+    /// <summary>The shared YOLO-DANGEROUS warning. Returns true when the user enables it.</summary>
+    private async Task<bool> ConfirmYoloAsync(string tool, string file)
+    {
         var proceed = false;
         var allow = new Button { Content = "Enable YOLO-DANGEROUS" };
         var cancel = new Button { Content = "Cancel", IsDefault = true };
@@ -111,13 +129,13 @@ public partial class MainWindow : Window
                     new TextBlock
                     {
                         TextWrapping = TextWrapping.Wrap,
-                        Text = "OpenCode will run every tool without asking you first: any shell " +
+                        Text = tool + " will run every tool without asking you first: any shell " +
                                "command, edits or deletes of any file, web access, and directories " +
                                "outside the project. A local model that misreads a task can damage " +
                                "files or your system. Use it in a disposable folder or with your " +
                                "work committed to git." +
                                Environment.NewLine + Environment.NewLine +
-                               "It is written to opencode.json on the next Launch or Apply."
+                               "It is written to " + file + " on the next Launch or Apply."
                     },
                     new StackPanel
                     {
@@ -134,8 +152,7 @@ public partial class MainWindow : Window
         cancel.Click += (_, _) => { proceed = false; dialog.Close(); };
 
         await dialog.ShowDialog(this);
-        if (!proceed)
-            _viewModel.YoloDangerous = false;
+        return proceed;
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -169,6 +186,26 @@ public partial class MainWindow : Window
 
         if (files.Count > 0 && files[0].TryGetLocalPath() is { } path)
             _viewModel.OpenCodePath = path;
+    }
+
+    private async void BrowseClaudeCode_Click(object? sender, RoutedEventArgs e)
+    {
+        var top = TopLevel.GetTopLevel(this);
+        if (top is null) return;
+
+        var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Select Claude Code settings.json",
+            AllowMultiple = false,
+            FileTypeFilter = new[]
+            {
+                new FilePickerFileType("Claude Code settings") { Patterns = new[] { "*.json" } },
+                new FilePickerFileType("All files") { Patterns = new[] { "*" } }
+            }
+        });
+
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path)
+            _viewModel.ClaudeCodePath = path;
     }
 
     private async void BrowseIni_Click(object? sender, RoutedEventArgs e)

@@ -14,10 +14,13 @@ public sealed class MainViewModel : ObservableObject
     private readonly ModelScanner _scanner = new();
     private readonly LlamaServerLauncher _launcher = new();
     private readonly OpenCodeSyncService _openCode = new();
+    private readonly ClaudeCodeSyncService _claudeCode = new();
     private readonly PresetIniService _presetIni = new();
     private readonly ChatTemplateService _chatTemplate = new();
 
     private AppConfig _config = new();
+    /// <summary>Profile key of the model last launched, while the server runs.</summary>
+    private string? _runningProfile;
     private HashSet<string> _onDisk = new(StringComparer.OrdinalIgnoreCase);
 
     public MainViewModel()
@@ -32,6 +35,11 @@ public sealed class MainViewModel : ObservableObject
         ClearLogCommand = new RelayCommand(_ => { _logText = string.Empty; OnPropertyChanged(nameof(LogText)); });
         WriteIniCommand = new RelayCommand(_ => WriteIni(announce: true));
         ApplyOpenCodeFeaturesCommand = new RelayCommand(_ => ApplyOpenCodeFeatures());
+        ApplyClaudeCodeCommand = new RelayCommand(_ => ApplyClaudeCode(), _ => CanApplyClaudeCode());
+        RestoreClaudeCodeCommand = new RelayCommand(_ => RestoreClaudeCode(),
+            _ => !string.IsNullOrWhiteSpace(ClaudeCodePath));
+        UseDefaultClaudeCodePathCommand = new RelayCommand(_ =>
+            ClaudeCodePath = ClaudeCodeSyncService.DefaultSettingsPath());
         FixTemplateCommand = new RelayCommand(_ => FixTemplate(),
             _ => Editor is not null && !string.IsNullOrWhiteSpace(Editor.FileName));
 
@@ -39,6 +47,7 @@ public sealed class MainViewModel : ObservableObject
         _launcher.Exited += code => Dispatch(() =>
         {
             ServerStatus = $"Exited (code {code})";
+            _runningProfile = null;
             AppendLog($"[server exited with code {code}]");
             RaiseCommands();
         });
@@ -56,6 +65,9 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand WriteIniCommand { get; }
     public RelayCommand FixTemplateCommand { get; }
     public RelayCommand ApplyOpenCodeFeaturesCommand { get; }
+    public RelayCommand ApplyClaudeCodeCommand { get; }
+    public RelayCommand RestoreClaudeCodeCommand { get; }
+    public RelayCommand UseDefaultClaudeCodePathCommand { get; }
 
     // ---- Bound state -------------------------------------------------------
     public ObservableCollection<ModelListItem> Models { get; } = new();
@@ -107,6 +119,28 @@ public sealed class MainViewModel : ObservableObject
     /// </summary>
     public bool YoloDangerous { get => _yoloDangerous; set => SetProperty(ref _yoloDangerous, value); }
 
+    private string _claudeCodePath = string.Empty;
+    /// <summary>Claude Code settings.json to keep pointed at the loaded model. Empty = off.</summary>
+    public string ClaudeCodePath
+    {
+        get => _claudeCodePath;
+        set
+        {
+            if (SetProperty(ref _claudeCodePath, value))
+            {
+                ApplyClaudeCodeCommand?.RaiseCanExecuteChanged();
+                RestoreClaudeCodeCommand?.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    private bool _syncClaudeCode = true;
+    public bool SyncClaudeCode { get => _syncClaudeCode; set => SetProperty(ref _syncClaudeCode, value); }
+
+    private bool _claudeCodeYolo;
+    /// <summary>YOLO-DANGEROUS for Claude Code (permissions.defaultMode = bypassPermissions).</summary>
+    public bool ClaudeCodeYolo { get => _claudeCodeYolo; set => SetProperty(ref _claudeCodeYolo, value); }
+
     private string _presetIniPath = string.Empty;
     public string PresetIniPath { get => _presetIniPath; set => SetProperty(ref _presetIniPath, value); }
 
@@ -131,6 +165,9 @@ public sealed class MainViewModel : ObservableObject
         WritePresetIni = _config.WritePresetIni;
         EnableLsp = _config.OpenCodeEnableLsp;
         YoloDangerous = _config.OpenCodeYoloDangerous;
+        ClaudeCodePath = _config.ClaudeCodeSettingsPath;
+        SyncClaudeCode = _config.SyncClaudeCodeOnLoad;
+        ClaudeCodeYolo = _config.ClaudeCodeYoloDangerous;
 
         var enabledIds = new HashSet<string>(
             _config.EnabledMcpServers ?? McpCatalog.DefaultEnabledIds(), StringComparer.OrdinalIgnoreCase);
@@ -160,6 +197,9 @@ public sealed class MainViewModel : ObservableObject
         _config.WritePresetIni = WritePresetIni;
         _config.OpenCodeEnableLsp = EnableLsp;
         _config.OpenCodeYoloDangerous = YoloDangerous;
+        _config.ClaudeCodeSettingsPath = ClaudeCodePath;
+        _config.SyncClaudeCodeOnLoad = SyncClaudeCode;
+        _config.ClaudeCodeYoloDangerous = ClaudeCodeYolo;
         _config.EnabledMcpServers = McpServers.Where(o => o.IsEnabled).Select(o => o.Id).ToList();
         SaveConfig();
     }
@@ -346,11 +386,11 @@ public sealed class MainViewModel : ObservableObject
            && _selectedModel is { FileMissing: false };
 
     /// <summary>
-    /// Set by the view to confirm (and warn about) writing opencode.json before the
-    /// sync runs. Arguments: file path, then a summary of what will change. Returns
-    /// true to proceed. Null = proceed without a prompt.
+    /// Set by the view to confirm (and warn about) rewriting agent config files before a
+    /// sync runs. Arguments: the files that will be written (one per line), then a
+    /// summary of what will change. Returns true to proceed. Null = proceed without a prompt.
     /// </summary>
-    public Func<string, string, System.Threading.Tasks.Task<bool>>? ConfirmOpenCodeSync { get; set; }
+    public Func<string, string, System.Threading.Tasks.Task<bool>>? ConfirmConfigSync { get; set; }
 
     /// <summary>Snapshot of the current MCP and LSP selections for the sync service.</summary>
     private OpenCodeFeatures BuildFeatures()
@@ -387,6 +427,60 @@ public sealed class MainViewModel : ObservableObject
             AppendLog("OpenCode: restart OpenCode to load the new tools.");
     }
 
+    /// <summary>Summary of what the Claude Code sync writes for <paramref name="cfg"/>.</summary>
+    private string DescribeClaudeCode(ModelConfig cfg)
+        => $"Claude Code: model {cfg.Alias}, context {cfg.ContextSize}, " +
+           $"max output {ClaudeCodeSyncService.DefaultOutput(cfg.ContextSize)}\n" +
+           $"Claude Code YOLO-DANGEROUS: {(ClaudeCodeYolo ? "ON - bypassPermissions, every tool runs without asking" : "off")}";
+
+    private void SyncClaudeCodeFor(ModelConfig cfg)
+    {
+        var result = _claudeCode.Sync(ClaudeCodePath, cfg.Alias, cfg.ContextSize, cfg.Host, cfg.Port,
+                                      ClaudeCodeYolo);
+        AppendLog("Claude Code: " + result.Message);
+        if (result.Changed)
+            AppendLog("Claude Code: restart claude (or start a new session) to pick up the model.");
+    }
+
+    /// <summary>The configured profile Apply targets: the running one, else the selection.</summary>
+    private ModelConfig? ClaudeCodeTarget()
+    {
+        var key = _runningProfile ?? _selectedModel?.ProfileName;
+        return key is not null && _config.Models.TryGetValue(key, out var cfg) && cfg.IsConfigured
+            ? cfg
+            : null;
+    }
+
+    private bool CanApplyClaudeCode()
+        => !string.IsNullOrWhiteSpace(ClaudeCodePath) && ClaudeCodeTarget() is not null;
+
+    /// <summary>Points Claude Code at the running (or selected) profile without relaunching.</summary>
+    private async void ApplyClaudeCode()
+    {
+        var cfg = ClaudeCodeTarget();
+        if (cfg is null)
+        {
+            AppendLog("Claude Code: select a saved profile first.");
+            return;
+        }
+
+        PersistSettings();
+        var proceed = ConfirmConfigSync is null ||
+                      await ConfirmConfigSync(ClaudeCodePath, DescribeClaudeCode(cfg));
+        if (proceed)
+            SyncClaudeCodeFor(cfg);
+        else
+            AppendLog("Claude Code: update skipped (declined).");
+    }
+
+    /// <summary>Removes the local-model settings so Claude Code uses Anthropic again.</summary>
+    private void RestoreClaudeCode()
+    {
+        PersistSettings();
+        var result = _claudeCode.Restore(ClaudeCodePath);
+        AppendLog("Claude Code: " + result.Message);
+    }
+
     private async void LoadModel()
     {
         if (Editor is null || _selectedModel is null) return;
@@ -408,20 +502,42 @@ public sealed class MainViewModel : ObservableObject
             AppendLog($"Launching \"{cfg.ProfileName}\" ({cfg.FileName}) ...");
             _launcher.Start(ServerPath, cfg, ModelsFolder);
             ServerStatus = $"Running: {cfg.ProfileName}";
+            _runningProfile = cfg.ProfileName;
 
-            if (SyncOpenCode && !string.IsNullOrWhiteSpace(OpenCodePath))
+            var syncOpenCode = SyncOpenCode && !string.IsNullOrWhiteSpace(OpenCodePath);
+            var syncClaudeCode = SyncClaudeCode && !string.IsNullOrWhiteSpace(ClaudeCodePath);
+
+            if (syncOpenCode || syncClaudeCode)
             {
-                var summary = $"Model: {cfg.Alias} (context {cfg.ContextSize})\n{DescribeFeatures()}";
-                var proceed = ConfirmOpenCodeSync is null || await ConfirmOpenCodeSync(OpenCodePath, summary);
+                var files = new List<string>();
+                var parts = new List<string>();
+                if (syncOpenCode)
+                {
+                    files.Add(OpenCodePath);
+                    parts.Add($"OpenCode: model {cfg.Alias} (context {cfg.ContextSize})\n{DescribeFeatures()}");
+                }
+                if (syncClaudeCode)
+                {
+                    files.Add(ClaudeCodePath);
+                    parts.Add(DescribeClaudeCode(cfg));
+                }
+
+                var proceed = ConfirmConfigSync is null ||
+                              await ConfirmConfigSync(string.Join("\n", files), string.Join("\n\n", parts));
                 if (proceed)
                 {
-                    var result = _openCode.Sync(OpenCodePath, cfg.Alias, cfg.ProfileName,
-                                                cfg.ContextSize, cfg.Host, cfg.Port, BuildFeatures());
-                    AppendLog("OpenCode: " + result.Message);
+                    if (syncOpenCode)
+                    {
+                        var result = _openCode.Sync(OpenCodePath, cfg.Alias, cfg.ProfileName,
+                                                    cfg.ContextSize, cfg.Host, cfg.Port, BuildFeatures());
+                        AppendLog("OpenCode: " + result.Message);
+                    }
+                    if (syncClaudeCode)
+                        SyncClaudeCodeFor(cfg);
                 }
                 else
                 {
-                    AppendLog("OpenCode: update skipped (declined).");
+                    AppendLog("Agent config update skipped (declined).");
                 }
             }
         }
@@ -437,6 +553,7 @@ public sealed class MainViewModel : ObservableObject
     private void StopServer()
     {
         _launcher.Stop();
+        _runningProfile = null;
         ServerStatus = "Stopped";
         AppendLog("[server stopped]");
         RaiseCommands();
@@ -505,6 +622,8 @@ public sealed class MainViewModel : ObservableObject
         DuplicateCommand.RaiseCanExecuteChanged();
         DeleteProfileCommand.RaiseCanExecuteChanged();
         FixTemplateCommand.RaiseCanExecuteChanged();
+        ApplyClaudeCodeCommand.RaiseCanExecuteChanged();
+        RestoreClaudeCodeCommand.RaiseCanExecuteChanged();
     }
 
     private void AppendLog(string line)

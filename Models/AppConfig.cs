@@ -44,5 +44,21 @@ public sealed class AppConfig
     /// </summary>
     public bool OpenCodeYoloDangerous { get; set; }
 
+    /// <summary>
+    /// Path to the Claude Code settings.json to keep in sync (normally
+    /// %USERPROFILE%\.claude\settings.json, or a \\wsl.localhost\... path when Claude Code
+    /// runs in WSL). Empty disables Claude Code syncing.
+    /// </summary>
+    public string ClaudeCodeSettingsPath { get; set; } = string.Empty;
+
+    /// <summary>When true, loading a model points Claude Code at it (model, URL, context window).</summary>
+    public bool SyncClaudeCodeOnLoad { get; set; } = true;
+
+    /// <summary>
+    /// YOLO-DANGEROUS for Claude Code: sets permissions.defaultMode to bypassPermissions so
+    /// every tool runs without asking.
+    /// </summary>
+    public bool ClaudeCodeYoloDangerous { get; set; }
+
     public Dictionary<string, ModelConfig> Models { get; set; } = new();
 }

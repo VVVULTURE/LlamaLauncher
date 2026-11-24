@@ -56,6 +56,42 @@
                               VerticalAlignment="Center" IsChecked="{Binding SyncOpenCode}"/>
                 </Grid>
 
+                <!-- Claude Code: env block of ~/.claude/settings.json -->
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0" Classes="label" Text="Claude Code settings.json"/>
+                    <TextBox Grid.Column="1" Margin="6,0,8,0" Text="{Binding ClaudeCodePath}"
+                             Watermark="blank = off  (click Default for %USERPROFILE%\.claude\settings.json)"
+                             ToolTip.Tip="Claude Code's user settings file. If Claude Code runs in WSL, browse to \\wsl.localhost\Ubuntu\home\YOU\.claude\settings.json instead."/>
+                    <Button Grid.Column="2" Content="Browse…" Click="BrowseClaudeCode_Click" Margin="0,0,8,0"/>
+                    <Button Grid.Column="3" Content="Default" Command="{Binding UseDefaultClaudeCodePathCommand}"
+                            Margin="0,0,8,0" ToolTip.Tip="Use %USERPROFILE%\.claude\settings.json"/>
+                    <Button Grid.Column="4" Content="Apply" Classes="accent" Command="{Binding ApplyClaudeCodeCommand}"
+                            Margin="0,0,8,0"
+                            ToolTip.Tip="Point Claude Code at the running profile (or the selected one) without relaunching the server."/>
+                    <Button Grid.Column="5" Content="Restore Anthropic" Command="{Binding RestoreClaudeCodeCommand}"
+                            Margin="0,0,16,0"
+                            ToolTip.Tip="Remove LlamaLauncher's settings so Claude Code uses Anthropic's servers and your normal login again."/>
+                    <CheckBox Grid.Column="6" Content="Sync on load" Margin="0,0,16,0"
+                              VerticalAlignment="Center" IsChecked="{Binding SyncClaudeCode}"/>
+                    <CheckBox Grid.Column="7" Content="YOLO-DANGEROUS"
+                              Foreground="{DynamicResource DangerBrush}" FontWeight="SemiBold"
+                              VerticalAlignment="Center"
+                              IsChecked="{Binding ClaudeCodeYolo, Mode=TwoWay}"
+                              Click="ClaudeCodeYolo_Click"
+                              ToolTip.Tip="Sets permissions.defaultMode to bypassPermissions: Claude Code runs every tool (shell, edits, deletes) without asking. Unchecking removes it (a mode you set yourself is left alone)."/>
+                </Grid>
+
                 <Grid Margin="0,10,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
