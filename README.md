@@ -116,6 +116,8 @@ Profiles that point at the **same** `.gguf` with different context/KV settings
 | 5 | View/edit/save/cancel/load | `ViewModels/MainViewModel.cs`, `ViewModels/ModelConfigViewModel.cs` |
 | 6 | Launch server from a profile | `Services/LlamaServerLauncher.cs` |
 | 7 | Native llama-server `config.ini` | `Services/PresetIniService.cs` |
+| 9 | OpenCode sync (model, MCP, LSP) | `Services/OpenCodeSyncService.cs` |
+| 10 | Claude Code sync (model, context window) | `Services/ClaudeCodeSyncService.cs` |
 | 8 | Modern look + scan-for-new + gate load until configured | dark theme + `NEW` badge + `CanLoad()` |
 
 ## Notes
@@ -187,6 +189,46 @@ there: Node.js for the `npx` servers, and the .NET 10 SDK for NuGet (`dnx`). Eve
 server adds tool definitions to the prompt, which costs context and can confuse smaller
 local models. Start with the defaults (Roslyn, Microsoft Learn, Context7), and keep the set
 identical across runs when comparing models.
+
+## Claude Code (local model)
+
+The **Claude Code settings.json** row in the top bar points a local
+[Claude Code](https://code.claude.com) install at the model you load. It works alongside
+OpenCode: either agent, or both, can be synced. llama-server speaks the Anthropic Messages
+API itself, so no proxy is needed.
+
+1. Click **Default** to use `%USERPROFILE%\.claude\settings.json` (Claude Code's user
+   settings), or **Browse…** to pick another file. If Claude Code runs in WSL, pick
+   `\\wsl.localhost\Ubuntu\home\<you>\.claude\settings.json` instead. Blank turns the sync
+   off.
+2. Keep **Sync on load** checked. Loading a profile then writes Claude Code's `env` block
+   (shown in the same confirmation as OpenCode). **Apply** does the same for the running
+   profile, or the selected one, without relaunching the server.
+3. Start `claude` as usual, or begin a new session. Claude Code reads these settings at
+   startup.
+
+What gets written, all inside `env` (every other setting in the file is kept):
+
+| Variable | Value |
+|---|---|
+| `ANTHROPIC_BASE_URL` | `http://<host>:<port>` of the profile (`0.0.0.0` becomes `127.0.0.1`) |
+| `ANTHROPIC_AUTH_TOKEN` | `local` (llama-server ignores it unless started with `--api-key`) |
+| `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` / `_SONNET_` / `_HAIKU_` | the profile's **Alias**, so subagents and background calls stay local too |
+| `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | the profile's context size, so compaction and the status line use the real window instead of the 200K Claude Code assumes for unknown models |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | the context size, when it is 100K or more (Claude Code's minimum; for smaller windows it is removed) |
+| `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | context / 4, between 4,096 and 32,768 (same rule as OpenCode's `limit.output`) |
+
+- **Restore Anthropic** removes exactly those variables (and LlamaLauncher's YOLO mode), so
+  Claude Code goes back to Anthropic's servers and your normal login. The first time an
+  existing file is changed, it is copied to `settings.json.llamalauncher.bak`.
+- **YOLO-DANGEROUS** (Claude Code row, off by default, asks for confirmation) sets
+  `permissions.defaultMode` to `bypassPermissions` and `skipDangerousModePermissionPrompt`,
+  so every tool runs without asking. Unchecking removes them, but only while the mode is
+  still `bypassPermissions`; a mode you chose yourself is left alone.
+- Don't give a profile an alias that starts with `claude-`. Claude Code ignores the
+  context override for those ids, and the log warns about it.
+- MCP servers and LSP from the OpenCode panel are not copied to Claude Code. Add MCP
+  servers there with `claude mcp add`.
 
 ## Packaging & releases
 
