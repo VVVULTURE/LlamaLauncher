@@ -29,6 +29,25 @@ page:
 Your settings are **not** stored in the install folder — see
 [Where settings are stored](#where-settings-are-stored).
 
+### Updates
+
+On startup the app asks GitHub for the latest published release (turn this off with
+the **at startup** checkbox above the server output, or press **Check for updates**
+any time). When a newer version exists, a banner offers **Upgrade**, **Release notes**,
+**Skip this version** and **Later**. Upgrade downloads the file that matches how you
+installed, checks it against the size and SHA-256 GitHub publishes, and then:
+
+| Install | What Upgrade does |
+|---|---|
+| Windows installer | Runs the new setup silently into the same folder (per-user or all-users, as before; all-users shows the UAC prompt), then reopens the app |
+| Windows portable exe | Swaps the exe in place and starts the new one |
+| Linux `.deb` | Installs it with `pkexec dpkg -i` (password prompt), then reopens the app |
+| Linux `.tar.gz` | Unpacks next to the current folder, carries over `llama-models.json` and your other files, swaps folders after the app exits, and reopens it |
+
+Profiles are never overwritten by an upgrade, and a running llama-server is stopped
+because the app closes. Builds not made from a release (for example `dotnet run`)
+open the release page instead.
+
 ## Build from source
 
 Requires the **.NET 8 SDK** (any OS). The first build pulls the Avalonia

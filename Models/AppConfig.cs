@@ -60,5 +60,11 @@ public sealed class AppConfig
     /// </summary>
     public bool ClaudeCodeYoloDangerous { get; set; }
 
+    /// <summary>When true, the app asks GitHub for a newer release each time it starts.</summary>
+    public bool CheckForUpdatesOnStartup { get; set; } = true;
+
+    /// <summary>A release version the user chose to skip (e.g. "1.7"); it isn't offered again.</summary>
+    public string SkippedUpdateVersion { get; set; } = string.Empty;
+
     public Dictionary<string, ModelConfig> Models { get; set; } = new();
 }

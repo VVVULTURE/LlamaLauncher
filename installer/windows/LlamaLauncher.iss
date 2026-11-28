@@ -8,7 +8,10 @@
 ; Program Files install is fine — nothing is written into the install folder.
 
 #define MyAppName "Llama Launcher"
-#define MyAppVersion "1.0.0"
+; The release build passes /DMyAppVersion=<tag>; this default is only for local builds.
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
 #define MyAppPublisher "AptusWorks LLC"
 #define MyAppURL "https://github.com/theJaraxleNUKE/LlamaLauncher"
 #define MyAppExeName "LlamaLauncher.exe"
@@ -49,7 +52,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 ; Everything from the publish folder (self-contained: exe + runtime + native libs).
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "llama-models.json"; Flags: recursesubdirs createallsubdirs ignoreversion
+; The default profiles: written on first install only, so an upgrade never replaces
+; profiles saved next to the exe (per-user installs keep config there).
+Source: "{#SourceDir}\llama-models.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -57,3 +63,6 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; In-app upgrades run this installer silently; reopen the app afterwards, as the
+; signed-in user rather than the elevated installer account.
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser skipifnotsilent
