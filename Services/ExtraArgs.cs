@@ -1,0 +1,58 @@
+using System.IO;
+using System.Text.RegularExpressions;
+
+namespace LlamaLauncher.Services;
+
+/// <summary>
+/// Prepares a profile's Extra Arguments for llama-server:
+/// <list type="bullet">
+/// <item><c>{models}</c> is replaced with the models folder, so shared profiles can point at
+/// files such as a vision projector without a machine-specific path:
+/// <c>--mmproj "{models}/mmproj-Qwen3.8-27B-BF16.gguf"</c>.</item>
+/// <item>If <c>--mmproj</c> names a file that isn't there, it is dropped (with
+/// <c>--no-mmproj-offload</c>), so the model still starts, just without image input.</item>
+/// </list>
+/// </summary>
+public static partial class ExtraArgs
+{
+    public const string ModelsToken = "{models}";
+
+    [GeneratedRegex("""(?:--mmproj|-mm)\s+(?:"(?<path>[^"]*)"|(?<path>\S+))""")]
+    private static partial Regex MmprojArg();
+
+    [GeneratedRegex(@"\s*--no-mmproj-offload\b")]
+    private static partial Regex NoMmprojOffload();
+
+    [GeneratedRegex(@"\s{2,}")]
+    private static partial Regex ExtraSpaces();
+
+    /// <summary>Expands <paramref name="extra"/>; <paramref name="note"/> explains anything dropped.</summary>
+    public static string Expand(string? extra, string? modelsFolder, out string? note)
+    {
+        note = null;
+        if (string.IsNullOrWhiteSpace(extra)) return string.Empty;
+
+        var folder = (modelsFolder ?? string.Empty).TrimEnd('\\', '/');
+        var result = extra.Trim().Replace(ModelsToken, folder, StringComparison.OrdinalIgnoreCase);
+
+        var match = MmprojArg().Match(result);
+        if (match.Success)
+        {
+            var path = match.Groups["path"].Value;
+            // Relative paths resolve against llama-server's own folder, so only check absolute ones.
+            if (Path.IsPathRooted(path) && !File.Exists(path))
+            {
+                result = result.Remove(match.Index, match.Length);
+                result = NoMmprojOffload().Replace(result, string.Empty);
+                result = ExtraSpaces().Replace(result, " ").Trim();
+                note = $"Vision file not found ({path}); starting without image input. " +
+                       "Download the mmproj file into the models folder to enable it.";
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Expands without reporting what was dropped.</summary>
+    public static string Expand(string? extra, string? modelsFolder) => Expand(extra, modelsFolder, out _);
+}

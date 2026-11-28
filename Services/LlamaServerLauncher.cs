@@ -82,7 +82,8 @@ public sealed class LlamaServerLauncher
             Add($"--presence-penalty {cfg.PresencePenalty.ToString(Ci)}");
         }
 
-        if (!string.IsNullOrWhiteSpace(cfg.ExtraArgs)) Add(cfg.ExtraArgs.Trim());
+        var extra = ExtraArgs.Expand(cfg.ExtraArgs, modelsFolder);
+        if (extra.Length > 0) Add(extra);
 
         return sb.ToString().TrimEnd();
     }
@@ -155,6 +156,8 @@ public sealed class LlamaServerLauncher
         _process = process;
 
         OutputReceived?.Invoke($"> \"{serverExePath}\" {args}");
+        ExtraArgs.Expand(cfg.ExtraArgs, modelsFolder, out var note);
+        if (note is not null) OutputReceived?.Invoke("NOTE: " + note);
     }
 
     public void Stop()

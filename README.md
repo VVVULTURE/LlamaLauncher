@@ -112,9 +112,10 @@ your API call). Details:
 
 ## Preloaded config
 
-`llama-models.json` ships with **seven profiles** (copied next to the binary on
-build via `CopyToOutputDirectory=PreserveNewest`, so they're present on first
-run and survive rebuilds once you edit the output copy):
+`llama-models.json` ships with profiles tuned for **16 GB cards** (RTX 5060 Ti,
+5070 Ti, 5080 and similar). It's copied next to the binary on build via
+`CopyToOutputDirectory=PreserveNewest`, so the profiles are present on first run.
+Only profiles whose `.gguf` is in your models folder are listed. They include:
 
 - `gemma-4-12B (128K q8_0)` — safe/recommended Gemma config for 16 GB
 - `gemma-4-12B (256K q4_0)` — full native window, lighter KV to fit
@@ -123,6 +124,21 @@ run and survive rebuilds once you edit the output copy):
 - `Qwen3.8-27B IQ4_XS pure (32K)` — speculation off
 - `Qwen3.8-27B MTP IQ4_XS pure (32K)` — MTP draft speculation
 - `Qwen3.8-27B Ridge 3.7bpw (96K)` — MTP draft speculation, `spec-draft-n-max 6`
+- `Qwen3.8-27B GSQ-RCO IQ3_XXS MTP (144K)` — the longest context that stays fully
+  on a 16 GB card, with MTP speculation and image input
+- `Qwen3.8-27B Unleashed UD-IQ4_XS (32K, partial offload)` — 54 of its layers on the
+  GPU, the rest in system RAM (the file is too big to fit fully alongside context)
+- `gemma-4-12B Q8_0 (32K q4_0)` and `Qwen3-14B Q6_K (32K)`
+- …plus Qwen2.5-Coder, gpt-oss, Qwen3-Coder-Next and Bonsai profiles
+
+### Image input and `{models}`
+
+Vision-capable profiles load their projector (`mmproj`) in system RAM
+(`--no-mmproj-offload`), so it doesn't take VRAM from the context. In **Extra
+Arguments**, `{models}` stands for your models folder, e.g.
+`--mmproj "{models}/mmproj-Qwen3.8-27B-BF16.gguf"`. If that file isn't downloaded,
+the model still starts, without image input, and the log says so. Get the
+`mmproj` file from the same Hugging Face repo as the model.
 
 Profiles that point at the **same** `.gguf` with different context/KV settings
 (like the two Gemma entries) are exactly what profiles are for.
