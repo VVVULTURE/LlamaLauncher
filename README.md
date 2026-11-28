@@ -131,6 +131,19 @@ Only profiles whose `.gguf` is in your models folder are listed. They include:
 - `gemma-4-12B Q8_0 (32K q4_0)` and `Qwen3-14B Q6_K (32K)`
 - …plus Qwen2.5-Coder, gpt-oss, Qwen3-Coder-Next and Bonsai profiles
 
+### Loading flags and llama.cpp versions
+
+llama.cpp replaced `--no-mmap` / `--mlock` with `--load-mode` in July 2026 and removed
+the old flags in September. The **No mmap** and **Lock in RAM** checkboxes stay the
+same; when a model launches, the app runs `llama-server --help` once (re-checked if
+the exe changes) and sends whichever form that build accepts:
+
+| No mmap | Lock in RAM | Current builds | Older builds |
+|---|---|---|---|
+| ✓ | | `--load-mode none` | `--no-mmap` |
+| | ✓ | `--load-mode mmap+mlock` | `--mlock` |
+| ✓ | ✓ | `--load-mode mlock` | `--no-mmap --mlock` |
+
 ### Image input and `{models}`
 
 Vision-capable profiles load their projector (`mmproj`) in system RAM
