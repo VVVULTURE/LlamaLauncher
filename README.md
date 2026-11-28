@@ -71,8 +71,11 @@ and press F5. On Linux/macOS `dotnet run` (or your IDE of choice) is all you nee
 
 - On startup it loads `llama-models.json` (next to the built binary, in
   `AppContext.BaseDirectory`) and scans the **models folder** for `*.gguf` files.
-- Any `.gguf` on disk with no profile yet is added as an **unconfigured** entry
-  (a `NEW` badge). Open it, fill in settings, and **Save** before it can load.
+- Any `.gguf` on disk with no profile yet is added with an **UNCONFIGURED** badge.
+  Open it, fill in settings, and **Save** before it can load.
+- Profiles whose `.gguf` isn't in the models folder stay in `llama-models.json` but
+  are **hidden** from the list (the log says how many). Download the file and press
+  **Rescan**, and the profile appears ready to load.
 - **Load Model** stops any running server and starts `llama-server` with the
   arguments built from the selected profile. Output streams into the log panel.
 - Whenever the config changes, the app also (re)writes the native
@@ -137,7 +140,7 @@ Profiles that point at the **same** `.gguf` with different context/KV settings
 | 7 | Native llama-server `config.ini` | `Services/PresetIniService.cs` |
 | 9 | OpenCode sync (model, MCP, LSP) | `Services/OpenCodeSyncService.cs` |
 | 10 | Claude Code sync (model, context window) | `Services/ClaudeCodeSyncService.cs` |
-| 8 | Modern look + scan-for-new + gate load until configured | dark theme + `NEW` badge + `CanLoad()` |
+| 8 | Modern look + scan-for-new + gate load until configured | dark theme + `UNCONFIGURED` badge + `CanLoad()` |
 
 ## Notes
 

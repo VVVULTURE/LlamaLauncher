@@ -23,6 +23,14 @@ public sealed partial class MainViewModel : ObservableObject
     private string? _runningProfile;
     private HashSet<string> _onDisk = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Profiles kept in the JSON but not listed, because their model file isn't downloaded.</summary>
+    public int HiddenProfileCount { get; private set; }
+
+    /// <summary>" (N more hidden: model not downloaded)", or empty.</summary>
+    private string HiddenNote => HiddenProfileCount == 0
+        ? string.Empty
+        : $"; {HiddenProfileCount} more hidden (model file not in the models folder)";
+
     public MainViewModel()
     {
         SaveCommand = new RelayCommand(_ => Save(), _ => Editor is not null);
@@ -181,7 +189,7 @@ public sealed partial class MainViewModel : ObservableObject
         UpdateService.CleanupAfterUpgrade();
         AppendLog($"LlamaLauncher {VersionText}");
         AppendLog($"Config: {_configService.ConfigPath}");
-        AppendLog($"Loaded {Models.Count} profile(s); models folder: {ModelsFolder}.");
+        AppendLog($"Loaded {Models.Count} profile(s){HiddenNote}; models folder: {ModelsFolder}.");
         WriteIni(announce: true);
     }
 
@@ -315,15 +323,20 @@ public sealed partial class MainViewModel : ObservableObject
         var target = selectProfile ?? _selectedModel?.ProfileName;
 
         Models.Clear();
+        HiddenProfileCount = 0;
         foreach (var cfg in _config.Models.Values
                      .OrderBy(c => c.FileName, StringComparer.OrdinalIgnoreCase)
                      .ThenBy(c => c.ProfileName, StringComparer.OrdinalIgnoreCase))
         {
-            Models.Add(new ModelListItem(
-                cfg.ProfileName,
-                cfg.FileName,
-                cfg.IsConfigured,
-                fileMissing: !_onDisk.Contains(cfg.FileName)));
+            // Profiles for models that aren't downloaded stay in the JSON (ready for when
+            // the file appears) but aren't listed.
+            if (!_onDisk.Contains(cfg.FileName))
+            {
+                HiddenProfileCount++;
+                continue;
+            }
+
+            Models.Add(new ModelListItem(cfg.ProfileName, cfg.FileName, cfg.IsConfigured));
         }
 
         if (target is not null)
@@ -388,7 +401,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private bool CanLoad()
         => Editor is { IsConfigured: true, IsDirty: false }
-           && _selectedModel is { FileMissing: false };
+           && _selectedModel is not null && _onDisk.Contains(_selectedModel.FileName);
 
     /// <summary>
     /// Set by the view to confirm (and warn about) rewriting agent config files before a
@@ -598,7 +611,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         PersistSettings();
         ScanAndMerge();
-        AppendLog($"Rescanned. {Models.Count} profile(s).");
+        AppendLog($"Rescanned. {Models.Count} profile(s){HiddenNote}.");
     }
 
     private string MakeUniqueKey(string baseName, string? exclude = null)
