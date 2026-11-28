@@ -11,13 +11,35 @@
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="220" MinHeight="120"/>
         </Grid.RowDefinitions>
 
+        <!-- ================= Update banner (only when a newer release exists) ================= -->
+        <Border Grid.Row="0" IsVisible="{Binding UpdateBannerVisible}"
+                Background="#0E2A2E" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
+                CornerRadius="10" Padding="14,10" Margin="0,0,0,12">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Release notes" Command="{Binding ReleaseNotesCommand}" Margin="0,0,8,0"/>
+                    <Button Content="Skip this version" Command="{Binding SkipUpdateCommand}" Margin="0,0,8,0"/>
+                    <Button Content="Later" Command="{Binding DismissUpdateCommand}" Margin="0,0,8,0"/>
+                    <Button Content="{Binding UpgradeButtonText}" Classes="accent"
+                            Command="{Binding UpgradeCommand}" FontWeight="SemiBold"/>
+                </StackPanel>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                    <TextBlock Text="{Binding UpdateMessage}" FontWeight="SemiBold"
+                               Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding UpdateDetail}" FontSize="12" Margin="0,2,0,0"
+                               Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
         <!-- ================= Top bar ================= -->
-        <Border Grid.Row="0" Background="{DynamicResource PanelBrush}"
+        <Border Grid.Row="1" Background="{DynamicResource PanelBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                 CornerRadius="10" Padding="14,12" Margin="0,0,0,12">
             <StackPanel>
@@ -151,7 +173,7 @@
         </Border>
 
         <!-- ================= Main content ================= -->
-        <Grid Grid.Row="1">
+        <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="320" MinWidth="240"/>
                 <ColumnDefinition Width="6"/>
@@ -410,17 +432,24 @@
         </Grid>
 
         <!-- ================= Log splitter ================= -->
-        <GridSplitter Grid.Row="2" Height="6" ResizeDirection="Rows"
+        <GridSplitter Grid.Row="3" Height="6" ResizeDirection="Rows"
                       HorizontalAlignment="Stretch" Background="Transparent" Margin="0,6"/>
 
         <!-- ================= Log ================= -->
-        <Border Grid.Row="3" Background="{DynamicResource PanelBrush}"
+        <Border Grid.Row="4" Background="{DynamicResource PanelBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                 CornerRadius="10" Padding="12">
             <DockPanel>
                 <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
                     <TextBlock Classes="section" Text="SERVER OUTPUT" Margin="0"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <TextBlock Text="{Binding VersionText}" FontSize="12" Opacity="0.7"
+                                   VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <Button Content="Check for updates" Command="{Binding CheckForUpdatesCommand}"
+                                Padding="10,4" Margin="0,0,8,0"/>
+                        <CheckBox Content="at startup" IsChecked="{Binding CheckUpdatesOnStartup}"
+                                  VerticalAlignment="Center" Margin="0,0,16,0"
+                                  ToolTip.Tip="Check GitHub for a newer LlamaLauncher release each time the app starts."/>
                         <TextBlock Text="{Binding ServerStatus}" Foreground="{DynamicResource AccentBrush}"
                                    FontFamily="{DynamicResource MonoFont}" FontSize="12"
                                    VerticalAlignment="Center" Margin="0,0,12,0"/>

@@ -8,7 +8,7 @@ using LlamaLauncher.Services;
 
 namespace LlamaLauncher.ViewModels;
 
-public sealed class MainViewModel : ObservableObject
+public sealed partial class MainViewModel : ObservableObject
 {
     private readonly ConfigService _configService = new();
     private readonly ModelScanner _scanner = new();
@@ -42,6 +42,7 @@ public sealed class MainViewModel : ObservableObject
             ClaudeCodePath = ClaudeCodeSyncService.DefaultSettingsPath());
         FixTemplateCommand = new RelayCommand(_ => FixTemplate(),
             _ => Editor is not null && !string.IsNullOrWhiteSpace(Editor.FileName));
+        InitializeUpdateCommands();
 
         _launcher.OutputReceived += line => Dispatch(() => AppendLog(line));
         _launcher.Exited += code => Dispatch(() =>
@@ -168,6 +169,7 @@ public sealed class MainViewModel : ObservableObject
         ClaudeCodePath = _config.ClaudeCodeSettingsPath;
         SyncClaudeCode = _config.SyncClaudeCodeOnLoad;
         ClaudeCodeYolo = _config.ClaudeCodeYoloDangerous;
+        CheckUpdatesOnStartup = _config.CheckForUpdatesOnStartup;
 
         var enabledIds = new HashSet<string>(
             _config.EnabledMcpServers ?? McpCatalog.DefaultEnabledIds(), StringComparer.OrdinalIgnoreCase);
@@ -176,6 +178,8 @@ public sealed class MainViewModel : ObservableObject
             McpServers.Add(new McpOption(def, enabledIds.Contains(def.Id)));
 
         ScanAndMerge();
+        UpdateService.CleanupAfterUpgrade();
+        AppendLog($"LlamaLauncher {VersionText}");
         AppendLog($"Config: {_configService.ConfigPath}");
         AppendLog($"Loaded {Models.Count} profile(s); models folder: {ModelsFolder}.");
         WriteIni(announce: true);
@@ -200,6 +204,7 @@ public sealed class MainViewModel : ObservableObject
         _config.ClaudeCodeSettingsPath = ClaudeCodePath;
         _config.SyncClaudeCodeOnLoad = SyncClaudeCode;
         _config.ClaudeCodeYoloDangerous = ClaudeCodeYolo;
+        _config.CheckForUpdatesOnStartup = CheckUpdatesOnStartup;
         _config.EnabledMcpServers = McpServers.Where(o => o.IsEnabled).Select(o => o.Id).ToList();
         SaveConfig();
     }

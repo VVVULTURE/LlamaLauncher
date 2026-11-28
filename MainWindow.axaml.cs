@@ -25,7 +25,18 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
         _viewModel.ConfirmConfigSync = ConfirmConfigSyncAsync;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        _viewModel.RequestShutdown = () =>
+        {
+            if (Application.Current?.ApplicationLifetime is
+                Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+                desktop.Shutdown();
+            else
+                Close();
+        };
         _viewModel.Initialize();
+
+        // Check GitHub for a newer release once the window is up (never blocks startup).
+        Opened += async (_, _) => await _viewModel.CheckForUpdatesOnStartupAsync();
     }
 
     /// <summary>
