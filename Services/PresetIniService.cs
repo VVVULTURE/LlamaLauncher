@@ -37,13 +37,15 @@ public sealed class PresetIniService
         if (!string.IsNullOrEmpty(dir))
             Directory.CreateDirectory(dir);
 
-        File.WriteAllText(path, Build(config, path));
+        File.WriteAllText(path, Build(config, path, ServerCapabilities.Detect(config.LlamaServerPath)));
         return configured.Count;
     }
 
     /// <summary>Builds the full INI text. <paramref name="selfPath"/> is only used in the header comment.</summary>
-    public string Build(AppConfig config, string? selfPath = null)
+    /// <param name="caps">What the llama-server build accepts; null treats it as a pre-<c>--load-mode</c> build.</param>
+    public string Build(AppConfig config, string? selfPath = null, ServerCapabilities? caps = null)
     {
+        caps ??= ServerCapabilities.Legacy;
         var configured = config.Models.Values.Where(m => m.IsConfigured).ToList();
 
         var host = string.IsNullOrWhiteSpace(configured.FirstOrDefault()?.Host)
@@ -104,9 +106,17 @@ public sealed class PresetIniService
             if (m.ThreadsBatch > 0) Kv(sb, "threads-batch", m.ThreadsBatch.ToString(Ci));
             if (m.ThreadsHttp > 0) Kv(sb, "threads-http", m.ThreadsHttp.ToString(Ci));
 
-            // --no-mmap on the CLI == mmap disabled == mmap = 0 in the preset.
-            if (m.NoMmap) Kv(sb, "mmap", "0");
-            if (m.Mlock) Kv(sb, "mlock", "1");
+            if (caps.HasLoadMode)
+            {
+                var mode = caps.LoadModeFor(m.NoMmap, m.Mlock);
+                if (mode is not null) Kv(sb, "load-mode", mode);
+            }
+            else
+            {
+                // --no-mmap on the CLI == mmap disabled == mmap = 0 in the preset.
+                if (m.NoMmap) Kv(sb, "mmap", "0");
+                if (m.Mlock) Kv(sb, "mlock", "1");
+            }
             if (m.Jinja) Kv(sb, "jinja", "1");
             if (!string.IsNullOrWhiteSpace(m.ChatTemplateFile))
                 Kv(sb, "chat-template-file", m.ChatTemplateFile.Trim());

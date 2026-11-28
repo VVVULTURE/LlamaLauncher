@@ -345,8 +345,10 @@
                                 <TextBox Text="{Binding Editor.ThreadsHttp}"/>
                             </DockPanel>
                             <WrapPanel Margin="0,4">
-                                <CheckBox Content="--no-mmap" IsChecked="{Binding Editor.NoMmap}" Margin="0,0,18,0"/>
-                                <CheckBox Content="--mlock" IsChecked="{Binding Editor.Mlock}" Margin="0,0,18,0"/>
+                                <CheckBox Content="No mmap (load into RAM)" IsChecked="{Binding Editor.NoMmap}" Margin="0,0,18,0"
+                                          ToolTip.Tip="Read the whole model into memory instead of memory-mapping the file. Faster when part of the model runs on the CPU (MoE offload). Sent as --load-mode none on current llama.cpp, --no-mmap on older builds."/>
+                                <CheckBox Content="Lock in RAM (mlock)" IsChecked="{Binding Editor.Mlock}" Margin="0,0,18,0"
+                                          ToolTip.Tip="Stop Windows from paging the model out. Avoid with models larger than about half your RAM. Sent as the matching --load-mode on current llama.cpp, --mlock on older builds."/>
                                 <CheckBox Content="--jinja" IsChecked="{Binding Editor.Jinja}" Margin="0,0,18,0"/>
                                 <CheckBox Content="--perf" IsChecked="{Binding Editor.Perf}"/>
                             </WrapPanel>

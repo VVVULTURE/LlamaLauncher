@@ -25,8 +25,11 @@ public sealed class LlamaServerLauncher
     /// <summary>Raised when the server process exits, with its exit code.</summary>
     public event Action<int>? Exited;
 
-    public string BuildArguments(ModelConfig cfg, string modelsFolder)
+    /// <param name="caps">What the target llama-server build accepts; null treats it as a
+    /// pre-<c>--load-mode</c> build. <see cref="Start"/> detects it from the executable.</param>
+    public string BuildArguments(ModelConfig cfg, string modelsFolder, ServerCapabilities? caps = null)
     {
+        caps ??= ServerCapabilities.Legacy;
         var modelPath = Path.Combine(modelsFolder, cfg.FileName);
         var sb = new StringBuilder();
 
@@ -63,8 +66,17 @@ public sealed class LlamaServerLauncher
         if (cfg.ThreadsBatch > 0) Add($"-tb {cfg.ThreadsBatch.ToString(Ci)}");
         if (cfg.ThreadsHttp > 0) Add($"--threads-http {cfg.ThreadsHttp.ToString(Ci)}");
 
-        if (cfg.NoMmap) Add("--no-mmap");
-        if (cfg.Mlock) Add("--mlock");
+        if (caps.HasLoadMode)
+        {
+            // Current llama.cpp: --no-mmap/--mlock were replaced by --load-mode (and later removed).
+            var mode = caps.LoadModeFor(cfg.NoMmap, cfg.Mlock);
+            if (mode is not null) Add($"--load-mode {mode}");
+        }
+        else
+        {
+            if (cfg.NoMmap) Add("--no-mmap");
+            if (cfg.Mlock) Add("--mlock");
+        }
         if (cfg.Jinja) Add("--jinja");
         if (!string.IsNullOrWhiteSpace(cfg.ChatTemplateFile))
             Add($"--chat-template-file {QuoteArg(cfg.ChatTemplateFile.Trim())}");
@@ -132,7 +144,7 @@ public sealed class LlamaServerLauncher
         if (!File.Exists(serverExePath))
             throw new FileNotFoundException($"llama-server.exe not found at: {serverExePath}");
 
-        var args = BuildArguments(cfg, modelsFolder);
+        var args = BuildArguments(cfg, modelsFolder, ServerCapabilities.Detect(serverExePath));
 
         var psi = new ProcessStartInfo
         {
