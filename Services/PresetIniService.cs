@@ -124,12 +124,13 @@ public sealed class PresetIniService
                 Kv(sb, "presence-penalty", m.PresencePenalty.ToString(Ci));
             }
 
-            if (!string.IsNullOrWhiteSpace(m.ExtraArgs))
+            var extra = ExtraArgs.Expand(m.ExtraArgs, config.ModelsFolder);
+            if (extra.Length > 0)
             {
-                // Keep the raw args as a comment for transparency, then translate the
+                // Keep the expanded args as a comment for transparency, then translate the
                 // long-form (--key value / --flag) ones into preset keys.
-                sb.Append("; extra args: ").AppendLine(m.ExtraArgs.Trim());
-                foreach (var (key, value) in ParseExtraArgs(m.ExtraArgs))
+                sb.Append("; extra args: ").AppendLine(extra);
+                foreach (var (key, value) in ParseExtraArgs(extra))
                     Kv(sb, key, value);
             }
 
