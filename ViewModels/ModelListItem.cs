@@ -6,14 +6,12 @@ namespace LlamaLauncher.ViewModels;
 public sealed class ModelListItem : ObservableObject
 {
     private bool _isConfigured;
-    private bool _fileMissing;
 
-    public ModelListItem(string profileName, string fileName, bool isConfigured, bool fileMissing = false)
+    public ModelListItem(string profileName, string fileName, bool isConfigured)
     {
         ProfileName = profileName;
         FileName = fileName;
         _isConfigured = isConfigured;
-        _fileMissing = fileMissing;
     }
 
     /// <summary>The profile's unique name (dictionary key).</summary>
@@ -26,12 +24,5 @@ public sealed class ModelListItem : ObservableObject
     {
         get => _isConfigured;
         set => SetProperty(ref _isConfigured, value);
-    }
-
-    /// <summary>True when the profile points at a file no longer on disk.</summary>
-    public bool FileMissing
-    {
-        get => _fileMissing;
-        set => SetProperty(ref _fileMissing, value);
     }
 }
