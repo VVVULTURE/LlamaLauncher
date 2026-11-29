@@ -532,7 +532,8 @@ public sealed partial class MainViewModel : ObservableObject
                 if (syncOpenCode)
                 {
                     files.Add(OpenCodePath);
-                    parts.Add($"OpenCode: model {cfg.Alias} (context {cfg.ContextSize})\n{DescribeFeatures()}");
+                    var imageNote = ExtraArgs.HasVision(cfg.ExtraArgs, ModelsFolder) ? ", image input" : string.Empty;
+                    parts.Add($"OpenCode: model {cfg.Alias} (context {cfg.ContextSize}{imageNote})\n{DescribeFeatures()}");
                 }
                 if (syncClaudeCode)
                 {
@@ -547,7 +548,8 @@ public sealed partial class MainViewModel : ObservableObject
                     if (syncOpenCode)
                     {
                         var result = _openCode.Sync(OpenCodePath, cfg.Alias, cfg.ProfileName,
-                                                    cfg.ContextSize, cfg.Host, cfg.Port, BuildFeatures());
+                                                    cfg.ContextSize, cfg.Host, cfg.Port, BuildFeatures(),
+                                                    vision: ExtraArgs.HasVision(cfg.ExtraArgs, ModelsFolder));
                         AppendLog("OpenCode: " + result.Message);
                     }
                     if (syncClaudeCode)

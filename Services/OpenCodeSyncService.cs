@@ -40,10 +40,14 @@ public sealed class OpenCodeSyncService
     /// provider, and model entry if needed), sets its context, makes it the active
     /// model when <paramref name="switchActiveModel"/> is true, and applies
     /// <paramref name="features"/> when given. One read, one write.
+    /// <paramref name="vision"/> says whether the model accepts images (llama-server was
+    /// started with a vision projector): true sets <c>attachment</c> and adds "image" to
+    /// <c>modalities.input</c>, false turns those off again if present, null leaves them alone.
+    /// OpenCode only sends images to custom models whose entry declares image input.
     /// </summary>
     public Result Sync(string openCodePath, string alias, string displayName, int context,
                        string host, int port, OpenCodeFeatures? features = null,
-                       bool switchActiveModel = true)
+                       bool switchActiveModel = true, bool? vision = null)
     {
         if (string.IsNullOrWhiteSpace(openCodePath))
             return new Result(false, "OpenCode path not set; skipped.");
@@ -53,7 +57,7 @@ public sealed class OpenCodeSyncService
         if (!TryLoad(openCodePath, out var rootObj, out var existed, out var error))
             return new Result(false, error);
 
-        var note = ApplyModel(rootObj, alias, displayName, context, host, port, existed, switchActiveModel);
+        var note = ApplyModel(rootObj, alias, displayName, context, host, port, existed, switchActiveModel, vision);
         if (features is not null)
             note += "; " + ApplyFeatures(rootObj, features);
 
@@ -81,7 +85,8 @@ public sealed class OpenCodeSyncService
     // ---- Model -------------------------------------------------------------
 
     private static string ApplyModel(JsonObject rootObj, string alias, string displayName, int context,
-                                     string host, int port, bool fileExisted, bool switchActiveModel)
+                                     string host, int port, bool fileExisted, bool switchActiveModel,
+                                     bool? vision)
     {
         if (rootObj["provider"] is not JsonObject providers)
         {
@@ -107,6 +112,8 @@ public sealed class OpenCodeSyncService
             if (limit["output"] is null)
                 limit["output"] = DefaultOutput(context);
 
+            ApplyVision(model, vision);
+
             foundProvider ??= provider.Key;
             updated++;
         }
@@ -127,12 +134,14 @@ public sealed class OpenCodeSyncService
                 targetProvider["models"] = targetModels;
             }
 
-            targetModels[alias] = new JsonObject
+            var newModel = new JsonObject
             {
                 ["name"] = string.IsNullOrWhiteSpace(displayName) ? alias : displayName,
                 ["supportsToolCalls"] = true,
                 ["limit"] = new JsonObject { ["context"] = context, ["output"] = DefaultOutput(context) }
             };
+            ApplyVision(newModel, vision);
+            targetModels[alias] = newModel;
 
             foundProvider = targetKey;
             created = true;
@@ -149,8 +158,67 @@ public sealed class OpenCodeSyncService
         }
 
         var verb = created ? (fileExisted ? "Added" : "Created opencode.json and added") : "Updated";
-        return $"{verb} \"{alias}\" (context {context}){activeNote}";
+        var visionNote = vision switch
+        {
+            true => "; image input on",
+            false => "; image input off",
+            null => string.Empty
+        };
+        return $"{verb} \"{alias}\" (context {context}){visionNote}{activeNote}";
     }
+
+    /// <summary>
+    /// Declares (or withdraws) image input on one model entry. Turning it on sets
+    /// <c>attachment: true</c> and makes <c>modalities.input</c> contain "text" and "image",
+    /// keeping any other modalities the user listed. Turning it off only edits keys that are
+    /// already there, so text-only entries stay as they were.
+    /// </summary>
+    private static void ApplyVision(JsonObject model, bool? vision)
+    {
+        if (vision is null) return;
+
+        if (vision.Value)
+        {
+            model["attachment"] = true;
+            if (model["modalities"] is not JsonObject modalities)
+            {
+                modalities = new JsonObject();
+                model["modalities"] = modalities;
+            }
+            if (modalities["input"] is not JsonArray input)
+            {
+                input = new JsonArray();
+                modalities["input"] = input;
+            }
+            // Cast to JsonNode: the generic JsonArray.Add<string> makes nodes that throw
+            // when saved with custom JsonSerializerOptions (see BuildEntry).
+            foreach (var kind in new[] { "text", "image" })
+                if (!ContainsString(input, kind))
+                    input.Add((JsonNode?)kind);
+            if (modalities["output"] is not JsonArray)
+                modalities["output"] = new JsonArray((JsonNode?)"text");
+        }
+        else
+        {
+            if (model.ContainsKey("attachment"))
+                model["attachment"] = false;
+            if (model["modalities"] is JsonObject modalities && modalities["input"] is JsonArray input)
+            {
+                for (var i = input.Count - 1; i >= 0; i--)
+                    if (IsString(input[i], "image"))
+                        input.RemoveAt(i);
+                if (!ContainsString(input, "text"))
+                    input.Insert(0, (JsonNode?)"text");
+            }
+        }
+    }
+
+    private static bool ContainsString(JsonArray array, string value) =>
+        array.Any(node => IsString(node, value));
+
+    private static bool IsString(JsonNode? node, string value) =>
+        node is JsonValue v && v.TryGetValue<string>(out var s) &&
+        string.Equals(s, value, StringComparison.OrdinalIgnoreCase);
 
     // ---- Features (MCP + LSP) ----------------------------------------------
 
