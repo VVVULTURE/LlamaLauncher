@@ -55,4 +55,24 @@ public static partial class ExtraArgs
 
     /// <summary>Expands without reporting what was dropped.</summary>
     public static string Expand(string? extra, string? modelsFolder) => Expand(extra, modelsFolder, out _);
+
+    // A vision projector given by path or URL (--mmproj, -mm, --mmproj-url, -mmu), in either
+    // "--flag value" or "--flag=value" form. --mmproj-offload/--no-mmproj-offload don't count.
+    [GeneratedRegex("""(?<!\S)(?:--mmproj|-mm|--mmproj-url|-mmu)(?:\s+|=)\S""")]
+    private static partial Regex VisionArg();
+
+    [GeneratedRegex("""(?<!\S)--no-mmproj(?!\S)""")]
+    private static partial Regex NoMmproj();
+
+    /// <summary>
+    /// True when the profile will start llama-server with a vision projector, so the model
+    /// accepts images. Uses the expanded arguments: an absolute <c>--mmproj</c> path whose
+    /// file is missing is dropped by <see cref="Expand(string?, string?, out string?)"/>, so it
+    /// doesn't count. <c>--no-mmproj</c> turns image input off.
+    /// </summary>
+    public static bool HasVision(string? extra, string? modelsFolder)
+    {
+        var expanded = Expand(extra, modelsFolder);
+        return expanded.Length > 0 && VisionArg().IsMatch(expanded) && !NoMmproj().IsMatch(expanded);
+    }
 }

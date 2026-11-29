@@ -178,6 +178,12 @@ Profiles that point at the **same** `.gguf` with different context/KV settings
   `provider.*.models.<alias>.limit.context` in that file to the profile's context
   size (matched by the profile's **Alias**, e.g. `qwen38-27b`). The file is
   re-serialized as plain JSON — comments are not preserved.
+- **OpenCode image input:** OpenCode only sends images (screenshots, pasted pictures)
+  to a custom model whose entry declares image input. When a profile's *Extra
+  Arguments* load a vision projector (`--mmproj`, `-mm` or `--mmproj-url`, and the file
+  exists), the sync also sets `"attachment": true` and adds `"image"` to
+  `modalities.input`. For a profile without one, those keys are turned off again if
+  present; text-only entries are left as they are. Other modalities you listed are kept.
 - **Profiles, not just files:** each entry is a named profile keyed by *Profile
   name*; several profiles can target one `.gguf`. **Duplicate** spins up a
   variant, **Delete** removes one.
