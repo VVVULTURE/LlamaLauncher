@@ -32,7 +32,7 @@ Your settings are **not** stored in the install folder — see
 ### Updates
 
 On startup the app asks GitHub for the latest published release (turn this off with
-the **at startup** checkbox above the server output, or press **Check for updates**
+the **Check at startup** checkbox in **⚙ Setup**, or press **Check for updates** there
 any time). When a newer version exists, a banner offers **Upgrade**, **Release notes**,
 **Skip this version** and **Later**. Upgrade downloads the file that matches how you
 installed, checks it against the size and SHA-256 GitHub publishes, and then:
@@ -64,7 +64,7 @@ and press F5. On Linux/macOS `dotnet run` (or your IDE of choice) is all you nee
 
 > The seeded `llama-models.json` uses **Windows paths** (`C:\llama\...`). On
 > Linux/macOS, edit the *llama-server*, *models folder*, *opencode.json* and
-> *config.ini* paths in the top bar to match your system (and note the server
+> *config.ini* paths in **⚙ Setup** to match your system (and note the server
 > binary has no `.exe` there).
 
 ## How it works
@@ -77,7 +77,10 @@ and press F5. On Linux/macOS `dotnet run` (or your IDE of choice) is all you nee
   are **hidden** from the list (the log says how many). Download the file and press
   **Rescan**, and the profile appears ready to load.
 - **Load Model** stops any running server and starts `llama-server` with the
-  arguments built from the selected profile. Output streams into the log panel.
+  arguments built from the selected profile. Output streams into the server output
+  panel; **Copy** puts all of it on the clipboard.
+- A profile's options sit under the collapsed **Model settings** arrow (its header
+  shows alias, context, GPU layers and host:port); expand it to edit them.
 - Whenever the config changes, the app also (re)writes the native
   `config.ini` preset — see below.
 
@@ -106,7 +109,7 @@ your API call). Details:
   single socket, so pass `--host/--port` on the command line (the file header
   shows the suggested line). Set `load-on-startup = true` under a section if you
   want a model to load automatically.
-- The path, and whether to auto-write on save, are set in the top bar
+- The path, and whether to auto-write on save, are set in **⚙ Setup**
   (*llama-server config.ini* row). Blank path = `config.ini` next to the app.
   **Write .ini** writes on demand.
 
@@ -173,7 +176,7 @@ Profiles that point at the **same** `.gguf` with different context/KV settings
 
 ## Notes
 
-- **OpenCode context sync:** set the *opencode.json* path in the top bar and keep
+- **OpenCode context sync:** set the *opencode.json* path in **⚙ Setup** and keep
   *Sync context on load* checked. Loading a profile rewrites
   `provider.*.models.<alias>.limit.context` in that file to the profile's context
   size (matched by the profile's **Alias**, e.g. `qwen38-27b`). The file is
@@ -210,12 +213,12 @@ works without admin rights:
   `%APPDATA%\LlamaLauncher` (Windows) or `~/.config/LlamaLauncher`
   (Linux/macOS) — seeded on first run from the bundled profiles.
 
-You can always point the *config.ini* path in the top bar somewhere else (e.g.
+You can always point the *config.ini* path in **⚙ Setup** somewhere else (e.g.
 your llama.cpp working directory) so `llama-server --models-preset` finds it.
 
 ## OpenCode agent tools (MCP servers + LSP)
 
-The **OpenCode agent tools** panel in the top bar sets OpenCode up for C#/.NET work.
+The **OpenCode agent tools** panel at the top of the main window sets OpenCode up for C#/.NET work.
 Selections are written to `opencode.json` on **Launch** (in the same confirmed write as
 the model switch; the confirmation lists exactly what will be enabled) or immediately with
 **Apply to opencode.json**. Restart OpenCode afterwards; it only reads config at startup.
@@ -249,7 +252,7 @@ identical across runs when comparing models.
 
 ## Claude Code (local model)
 
-The **Claude Code settings.json** row in the top bar points a local
+The **Claude Code settings.json** row in **⚙ Setup** points a local
 [Claude Code](https://code.claude.com) install at the model you load. It works alongside
 OpenCode: either agent, or both, can be synced. llama-server speaks the Anthropic Messages
 API itself, so no proxy is needed.

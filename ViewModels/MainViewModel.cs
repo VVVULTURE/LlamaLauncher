@@ -193,6 +193,21 @@ public sealed partial class MainViewModel : ObservableObject
         WriteIni(announce: true);
     }
 
+    /// <summary>
+    /// Called when the Setup window closes: saves the paths and options edited there and,
+    /// if the models folder changed, rescans it so the profile list matches.
+    /// </summary>
+    public void SaveSetup()
+    {
+        var folderChanged = !string.Equals(_config.ModelsFolder, ModelsFolder, StringComparison.Ordinal);
+        PersistSettings();
+        if (folderChanged)
+        {
+            ScanAndMerge();
+            AppendLog($"Models folder changed; rescanned. {Models.Count} profile(s){HiddenNote}.");
+        }
+    }
+
     public void Shutdown()
     {
         PersistSettings();

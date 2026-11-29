@@ -160,6 +160,16 @@ public sealed class ModelConfigViewModel : ObservableObject
 
     public string ExtraArgs { get => _extraArgs; set => SetEdit(ref _extraArgs, value); }
 
+    /// <summary>One-line overview shown on the collapsed settings header.</summary>
+    public string Summary
+    {
+        get
+        {
+            var alias = string.IsNullOrWhiteSpace(_alias) ? "(no alias)" : _alias;
+            return $"{alias}  ·  ctx {_contextSize}  ·  ngl {_gpuLayers}  ·  {_host}:{_port}";
+        }
+    }
+
     // ---- Load / commit -----------------------------------------------------
     public void LoadFrom(ModelConfig c)
     {
@@ -253,6 +263,11 @@ public sealed class ModelConfigViewModel : ObservableObject
     private void SetEdit<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {
         if (SetProperty(ref field, value, name))
+        {
             IsDirty = true;
+            if (name is nameof(Alias) or nameof(ContextSize) or nameof(GpuLayers)
+                or nameof(Host) or nameof(Port))
+                OnPropertyChanged(nameof(Summary));
+        }
     }
 }

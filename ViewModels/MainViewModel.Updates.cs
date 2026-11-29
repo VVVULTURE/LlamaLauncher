@@ -29,6 +29,14 @@ public sealed partial class MainViewModel
         set => SetProperty(ref _checkUpdatesOnStartup, value);
     }
 
+    private string _updateCheckStatus = string.Empty;
+    /// <summary>Result of the last manual check, shown next to the button in Setup.</summary>
+    public string UpdateCheckStatus
+    {
+        get => _updateCheckStatus;
+        private set => SetProperty(ref _updateCheckStatus, value);
+    }
+
     private bool _updateBannerVisible;
     public bool UpdateBannerVisible
     {
@@ -100,8 +108,13 @@ public sealed partial class MainViewModel
         UpdateBusy = true;
         try
         {
-            if (manual) AppendLog("Checking for updates...");
+            if (manual)
+            {
+                AppendLog("Checking for updates...");
+                UpdateCheckStatus = "Checking for updates...";
+            }
             var result = await _updates.CheckAsync();
+            if (manual) UpdateCheckStatus = result.Message;
 
             if (!result.IsNewer || result.Latest is null)
             {

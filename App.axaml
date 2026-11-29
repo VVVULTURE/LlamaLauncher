@@ -39,6 +39,9 @@
             <SolidColorBrush x:Key="SuccessBrush" Color="{StaticResource SuccessColor}"/>
             <SolidColorBrush x:Key="WarnBrush" Color="{StaticResource WarnColor}"/>
 
+            <!-- Gear icon for the Setup button (24x24, even-odd fill leaves the centre hole open). -->
+            <StreamGeometry x:Key="GearIcon">F0 M19.96,10.02 L22.85,10.19 L22.85,13.81 L19.96,13.98 L19.03,16.23 L20.95,18.40 L18.40,20.95 L16.23,19.03 L13.98,19.96 L13.81,22.85 L10.19,22.85 L10.02,19.96 L7.77,19.03 L5.60,20.95 L3.05,18.40 L4.97,16.23 L4.04,13.98 L1.15,13.81 L1.15,10.19 L4.04,10.02 L4.97,7.77 L3.05,5.60 L5.60,3.05 L7.77,4.97 L10.02,4.04 L10.19,1.15 L13.81,1.15 L13.98,4.04 L16.23,4.97 L18.40,3.05 L20.95,5.60 L19.03,7.77 Z M8.40,12.00 A3.6,3.6 0 1 0 15.60,12.00 A3.6,3.6 0 1 0 8.40,12.00 Z</StreamGeometry>
+
             <FontFamily x:Key="MonoFont">Cascadia Mono,DejaVu Sans Mono,Liberation Mono,Consolas,monospace</FontFamily>
         </ResourceDictionary>
     </Application.Resources>

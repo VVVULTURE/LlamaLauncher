@@ -16,12 +16,15 @@ public partial class MainWindow : Window
 {
     private readonly MainViewModel _viewModel = new();
     private ScrollViewer? _logScroller;
+    private Button? _copyLogButton;
+    private SetupWindow? _setupWindow;
 
     public MainWindow()
     {
         InitializeComponent();
 
         _logScroller = this.FindControl<ScrollViewer>("LogScroller");
+        _copyLogButton = this.FindControl<Button>("CopyLogButton");
         DataContext = _viewModel;
         _viewModel.ConfirmConfigSync = ConfirmConfigSyncAsync;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -97,7 +100,8 @@ public partial class MainWindow : Window
         update.Click += (_, _) => { proceed = true; dialog.Close(); };
         skip.Click += (_, _) => { proceed = false; dialog.Close(); };
 
-        await dialog.ShowDialog(this);
+        // While Setup is open (e.g. its Claude Code "Apply"), show this over Setup, not behind it.
+        await dialog.ShowDialog(_setupWindow ?? (Window)this);
         return proceed;
     }
 
@@ -105,65 +109,8 @@ public partial class MainWindow : Window
     private async void YoloDangerous_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not CheckBox { IsChecked: true }) return;
-        if (!await ConfirmYoloAsync("OpenCode", "opencode.json"))
+        if (!await Dialogs.ConfirmYoloAsync(this, "OpenCode", "opencode.json"))
             _viewModel.YoloDangerous = false;
-    }
-
-    /// <summary>Asks for confirmation when Claude Code YOLO-DANGEROUS is switched on; reverts it if declined.</summary>
-    private async void ClaudeCodeYolo_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not CheckBox { IsChecked: true }) return;
-        if (!await ConfirmYoloAsync("Claude Code", "Claude Code's settings.json"))
-            _viewModel.ClaudeCodeYolo = false;
-    }
-
-    /// <summary>The shared YOLO-DANGEROUS warning. Returns true when the user enables it.</summary>
-    private async Task<bool> ConfirmYoloAsync(string tool, string file)
-    {
-        var proceed = false;
-        var allow = new Button { Content = "Enable YOLO-DANGEROUS" };
-        var cancel = new Button { Content = "Cancel", IsDefault = true };
-
-        var dialog = new Window
-        {
-            Title = "Enable YOLO-DANGEROUS?",
-            Width = 480,
-            SizeToContent = SizeToContent.Height,
-            CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel
-            {
-                Margin = new Thickness(18),
-                Spacing = 14,
-                Children =
-                {
-                    new TextBlock
-                    {
-                        TextWrapping = TextWrapping.Wrap,
-                        Text = tool + " will run every tool without asking you first: any shell " +
-                               "command, edits or deletes of any file, web access, and directories " +
-                               "outside the project. A local model that misreads a task can damage " +
-                               "files or your system. Use it in a disposable folder or with your " +
-                               "work committed to git." +
-                               Environment.NewLine + Environment.NewLine +
-                               "It is written to " + file + " on the next Launch or Apply."
-                    },
-                    new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal,
-                        HorizontalAlignment = HorizontalAlignment.Right,
-                        Spacing = 8,
-                        Children = { cancel, allow }
-                    }
-                }
-            }
-        };
-
-        allow.Click += (_, _) => { proceed = true; dialog.Close(); };
-        cancel.Click += (_, _) => { proceed = false; dialog.Close(); };
-
-        await dialog.ShowDialog(this);
-        return proceed;
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -179,66 +126,39 @@ public partial class MainWindow : Window
         _logScroller.Offset = new Vector(_logScroller.Offset.X, maxY);
     }
 
-    private async void BrowseOpenCode_Click(object? sender, RoutedEventArgs e)
+    /// <summary>Opens the gear Setup window (paths, Claude Code, updates). Saves when it closes.</summary>
+    private async void Setup_Click(object? sender, RoutedEventArgs e)
     {
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null) return;
-
-        var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        if (_setupWindow is not null)
         {
-            Title = "Select opencode.json",
-            AllowMultiple = false,
-            FileTypeFilter = new[]
-            {
-                new FilePickerFileType("OpenCode config") { Patterns = new[] { "*.json" } },
-                new FilePickerFileType("All files") { Patterns = new[] { "*" } }
-            }
-        });
+            _setupWindow.Activate();
+            return;
+        }
 
-        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path)
-            _viewModel.OpenCodePath = path;
+        _setupWindow = new SetupWindow(_viewModel);
+        try
+        {
+            await _setupWindow.ShowDialog(this);
+        }
+        finally
+        {
+            _setupWindow = null;
+        }
     }
 
-    private async void BrowseClaudeCode_Click(object? sender, RoutedEventArgs e)
+    /// <summary>Copies the whole server output panel to the clipboard.</summary>
+    private async void CopyLog_Click(object? sender, RoutedEventArgs e)
     {
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null) return;
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null) return;
 
-        var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Select Claude Code settings.json",
-            AllowMultiple = false,
-            FileTypeFilter = new[]
-            {
-                new FilePickerFileType("Claude Code settings") { Patterns = new[] { "*.json" } },
-                new FilePickerFileType("All files") { Patterns = new[] { "*" } }
-            }
-        });
+        await clipboard.SetTextAsync(_viewModel.LogText);
 
-        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path)
-            _viewModel.ClaudeCodePath = path;
-    }
-
-    private async void BrowseIni_Click(object? sender, RoutedEventArgs e)
-    {
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null) return;
-
-        var file = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-        {
-            Title = "Choose where to write the llama-server config.ini",
-            SuggestedFileName = "config.ini",
-            DefaultExtension = "ini",
-            ShowOverwritePrompt = false,
-            FileTypeChoices = new[]
-            {
-                new FilePickerFileType("INI preset") { Patterns = new[] { "*.ini" } },
-                new FilePickerFileType("All files") { Patterns = new[] { "*" } }
-            }
-        });
-
-        if (file?.TryGetLocalPath() is { } path)
-            _viewModel.PresetIniPath = path;
+        // Brief confirmation on the button itself, then back to "Copy".
+        if (_copyLogButton is null) return;
+        _copyLogButton.Content = "Copied";
+        await Task.Delay(1500);
+        _copyLogButton.Content = "Copy";
     }
 
     private async void BrowseTemplate_Click(object? sender, RoutedEventArgs e)

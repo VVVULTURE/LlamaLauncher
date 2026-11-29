@@ -38,102 +38,29 @@
             </DockPanel>
         </Border>
 
-        <!-- ================= Top bar ================= -->
+        <!-- ================= Top bar =================
+             Paths, Claude Code and update options live in the gear Setup window (SetupWindow.axaml).
+             The OpenCode agent tools (MCP + LSP) stay here because they change per session. -->
         <Border Grid.Row="1" Background="{DynamicResource PanelBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                CornerRadius="10" Padding="14,12" Margin="0,0,0,12">
-            <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <TextBlock Grid.Column="0" Classes="label" Text="llama-server"/>
-                    <TextBox Grid.Column="1" Margin="6,0,16,0" Text="{Binding ServerPath}"/>
-
-                    <TextBlock Grid.Column="2" Classes="label" Text="models folder"/>
-                    <TextBox Grid.Column="3" Margin="6,0,16,0" Text="{Binding ModelsFolder}"/>
-
-                    <Button Grid.Column="4" Content="Rescan" Command="{Binding RescanCommand}" Margin="0,0,8,0"/>
-                    <Button Grid.Column="5" Content="Stop Server" Classes="danger" Command="{Binding StopCommand}"/>
-                </Grid>
-
-                <Grid Margin="0,10,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <TextBlock Grid.Column="0" Classes="label" Text="opencode.json"/>
-                    <TextBox Grid.Column="1" Margin="6,0,8,0" Text="{Binding OpenCodePath}"/>
-                    <Button Grid.Column="2" Content="Browse…" Click="BrowseOpenCode_Click" Margin="0,0,16,0"/>
-                    <CheckBox Grid.Column="3" Content="Sync context on load"
-                              VerticalAlignment="Center" IsChecked="{Binding SyncOpenCode}"/>
-                </Grid>
-
-                <!-- Claude Code: env block of ~/.claude/settings.json -->
-                <Grid Margin="0,10,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <TextBlock Grid.Column="0" Classes="label" Text="Claude Code settings.json"/>
-                    <TextBox Grid.Column="1" Margin="6,0,8,0" Text="{Binding ClaudeCodePath}"
-                             Watermark="blank = off  (click Default for %USERPROFILE%\.claude\settings.json)"
-                             ToolTip.Tip="Claude Code's user settings file. If Claude Code runs in WSL, browse to \\wsl.localhost\Ubuntu\home\YOU\.claude\settings.json instead."/>
-                    <Button Grid.Column="2" Content="Browse…" Click="BrowseClaudeCode_Click" Margin="0,0,8,0"/>
-                    <Button Grid.Column="3" Content="Default" Command="{Binding UseDefaultClaudeCodePathCommand}"
-                            Margin="0,0,8,0" ToolTip.Tip="Use %USERPROFILE%\.claude\settings.json"/>
-                    <Button Grid.Column="4" Content="Apply" Classes="accent" Command="{Binding ApplyClaudeCodeCommand}"
-                            Margin="0,0,8,0"
-                            ToolTip.Tip="Point Claude Code at the running profile (or the selected one) without relaunching the server."/>
-                    <Button Grid.Column="5" Content="Restore Anthropic" Command="{Binding RestoreClaudeCodeCommand}"
-                            Margin="0,0,16,0"
-                            ToolTip.Tip="Remove LlamaLauncher's settings so Claude Code uses Anthropic's servers and your normal login again."/>
-                    <CheckBox Grid.Column="6" Content="Sync on load" Margin="0,0,16,0"
-                              VerticalAlignment="Center" IsChecked="{Binding SyncClaudeCode}"/>
-                    <CheckBox Grid.Column="7" Content="YOLO-DANGEROUS"
-                              Foreground="{DynamicResource DangerBrush}" FontWeight="SemiBold"
-                              VerticalAlignment="Center"
-                              IsChecked="{Binding ClaudeCodeYolo, Mode=TwoWay}"
-                              Click="ClaudeCodeYolo_Click"
-                              ToolTip.Tip="Sets permissions.defaultMode to bypassPermissions: Claude Code runs every tool (shell, edits, deletes) without asking. Unchecking removes it (a mode you set yourself is left alone)."/>
-                </Grid>
-
-                <Grid Margin="0,10,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <TextBlock Grid.Column="0" Classes="label" Text="llama-server config.ini"/>
-                    <TextBox Grid.Column="1" Margin="6,0,8,0" Text="{Binding PresetIniPath}"
-                             Watermark="blank = config.ini next to the app"/>
-                    <Button Grid.Column="2" Content="Browse…" Click="BrowseIni_Click" Margin="0,0,8,0"/>
-                    <Button Grid.Column="3" Content="Write .ini" Command="{Binding WriteIniCommand}" Margin="0,0,16,0"/>
-                    <CheckBox Grid.Column="4" Content="Auto-write on save"
-                              VerticalAlignment="Center" IsChecked="{Binding WritePresetIni}"/>
-                </Grid>
+                CornerRadius="10" Padding="14,10" Margin="0,0,0,12">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
+                            VerticalAlignment="Top" Margin="12,0,0,0">
+                    <Button Content="Rescan" Command="{Binding RescanCommand}" Margin="0,0,8,0"
+                            ToolTip.Tip="Rescan the models folder for new .gguf files."/>
+                    <Button Content="Stop Server" Classes="danger" Command="{Binding StopCommand}" Margin="0,0,8,0"/>
+                    <Button Click="Setup_Click"
+                            ToolTip.Tip="Setup: llama-server, models folder, config.ini, opencode.json, Claude Code and updates">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <PathIcon Data="{StaticResource GearIcon}" Width="16" Height="16"/>
+                            <TextBlock Text="Setup" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
 
                 <!-- OpenCode agent tools: MCP servers + LSP, written to opencode.json -->
-                <Expander Margin="0,10,0,0" HorizontalAlignment="Stretch"
+                <Expander HorizontalAlignment="Stretch" VerticalAlignment="Top"
                           Header="OpenCode agent tools (MCP servers + LSP)">
                     <StackPanel Spacing="8">
                         <DockPanel>
@@ -169,7 +96,7 @@
                         </ItemsControl>
                     </StackPanel>
                 </Expander>
-            </StackPanel>
+            </DockPanel>
         </Border>
 
         <!-- ================= Main content ================= -->
@@ -255,167 +182,178 @@
                     </StackPanel>
 
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0">
-                        <StackPanel>
+                        <!-- All per-model options, collapsed by default; the arrow expands them. -->
+                        <Expander IsExpanded="False" HorizontalAlignment="Stretch">
+                            <Expander.Header>
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <TextBlock Text="Model settings" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Editor.Summary}" Classes="muted"
+                                               FontFamily="{DynamicResource MonoFont}" FontSize="11"
+                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Expander.Header>
+                            <StackPanel>
 
-                            <TextBlock Classes="section" Text="CORE"/>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Profile name"/>
-                                <TextBox Text="{Binding Editor.ProfileName}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Model file"/>
-                                <TextBlock Text="{Binding Editor.FileName}" VerticalAlignment="Center"
-                                           FontFamily="{DynamicResource MonoFont}"
-                                           Foreground="{DynamicResource MutedBrush}"
-                                           TextTrimming="CharacterEllipsis"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Alias (--alias)"/>
-                                <TextBox Text="{Binding Editor.Alias}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Host (--host)"/>
-                                <TextBox Text="{Binding Editor.Host}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Port (--port)"/>
-                                <TextBox Text="{Binding Editor.Port}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="GPU layers (-ngl)"/>
-                                <TextBox Text="{Binding Editor.GpuLayers}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Context (-c)"/>
-                                <TextBox Text="{Binding Editor.ContextSize}"/>
-                            </DockPanel>
-                            <CheckBox Content="Flash attention (-fa 1)" IsChecked="{Binding Editor.FlashAttention}"/>
+                                <TextBlock Classes="section" Text="CORE" Margin="0,0,0,6"/>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Profile name"/>
+                                    <TextBox Text="{Binding Editor.ProfileName}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Model file"/>
+                                    <TextBlock Text="{Binding Editor.FileName}" VerticalAlignment="Center"
+                                               FontFamily="{DynamicResource MonoFont}"
+                                               Foreground="{DynamicResource MutedBrush}"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Alias (--alias)"/>
+                                    <TextBox Text="{Binding Editor.Alias}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Host (--host)"/>
+                                    <TextBox Text="{Binding Editor.Host}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Port (--port)"/>
+                                    <TextBox Text="{Binding Editor.Port}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="GPU layers (-ngl)"/>
+                                    <TextBox Text="{Binding Editor.GpuLayers}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Context (-c)"/>
+                                    <TextBox Text="{Binding Editor.ContextSize}"/>
+                                </DockPanel>
+                                <CheckBox Content="Flash attention (-fa 1)" IsChecked="{Binding Editor.FlashAttention}"/>
 
-                            <TextBlock Classes="section" Text="SPECULATIVE DECODING"/>
-                            <CheckBox Content="Enable speculative decoding" IsChecked="{Binding Editor.SpeculativeEnabled}"/>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Spec type (--spec-type)"/>
-                                <TextBox Text="{Binding Editor.SpecType}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Draft n-max"/>
-                                <TextBox Text="{Binding Editor.SpecDraftNMax}"/>
-                            </DockPanel>
+                                <TextBlock Classes="section" Text="SPECULATIVE DECODING"/>
+                                <CheckBox Content="Enable speculative decoding" IsChecked="{Binding Editor.SpeculativeEnabled}"/>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Spec type (--spec-type)"/>
+                                    <TextBox Text="{Binding Editor.SpecType}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Draft n-max"/>
+                                    <TextBox Text="{Binding Editor.SpecDraftNMax}"/>
+                                </DockPanel>
 
-                            <TextBlock Classes="section" Text="KV CACHE"/>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Cache K (--cache-type-k)"/>
-                                <TextBox Text="{Binding Editor.CacheTypeK}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Cache V (--cache-type-v)"/>
-                                <TextBox Text="{Binding Editor.CacheTypeV}"/>
-                            </DockPanel>
-                            <CheckBox Content="Unified KV (--kv-unified)" IsChecked="{Binding Editor.KvUnified}"/>
+                                <TextBlock Classes="section" Text="KV CACHE"/>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Cache K (--cache-type-k)"/>
+                                    <TextBox Text="{Binding Editor.CacheTypeK}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Cache V (--cache-type-v)"/>
+                                    <TextBox Text="{Binding Editor.CacheTypeV}"/>
+                                </DockPanel>
+                                <CheckBox Content="Unified KV (--kv-unified)" IsChecked="{Binding Editor.KvUnified}"/>
 
-                            <TextBlock Classes="section" Text="PERFORMANCE"/>
-                            <TextBlock Classes="muted" FontSize="11" Margin="0,0,0,4"
-                                       Text="Set any value to 0 to omit the flag and use llama-server's default."/>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="CPU MoE layers (--n-cpu-moe)"/>
-                                <TextBox Text="{Binding Editor.NCpuMoe}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Parallel (-np)"/>
-                                <TextBox Text="{Binding Editor.Parallel}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Batch (-b)"/>
-                                <TextBox Text="{Binding Editor.BatchSize}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="U-batch (-ub)"/>
-                                <TextBox Text="{Binding Editor.UBatchSize}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Threads (-t)"/>
-                                <TextBox Text="{Binding Editor.Threads}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Threads batch (-tb)"/>
-                                <TextBox Text="{Binding Editor.ThreadsBatch}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="HTTP threads"/>
-                                <TextBox Text="{Binding Editor.ThreadsHttp}"/>
-                            </DockPanel>
-                            <WrapPanel Margin="0,4">
-                                <CheckBox Content="No mmap (load into RAM)" IsChecked="{Binding Editor.NoMmap}" Margin="0,0,18,0"
-                                          ToolTip.Tip="Read the whole model into memory instead of memory-mapping the file. Faster when part of the model runs on the CPU (MoE offload). Sent as --load-mode none on current llama.cpp, --no-mmap on older builds."/>
-                                <CheckBox Content="Lock in RAM (mlock)" IsChecked="{Binding Editor.Mlock}" Margin="0,0,18,0"
-                                          ToolTip.Tip="Stop Windows from paging the model out. Avoid with models larger than about half your RAM. Sent as the matching --load-mode on current llama.cpp, --mlock on older builds."/>
-                                <CheckBox Content="--jinja" IsChecked="{Binding Editor.Jinja}" Margin="0,0,18,0"/>
-                                <CheckBox Content="--perf" IsChecked="{Binding Editor.Perf}"/>
-                            </WrapPanel>
+                                <TextBlock Classes="section" Text="PERFORMANCE"/>
+                                <TextBlock Classes="muted" FontSize="11" Margin="0,0,0,4"
+                                           Text="Set any value to 0 to omit the flag and use llama-server's default."/>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="CPU MoE layers (--n-cpu-moe)"/>
+                                    <TextBox Text="{Binding Editor.NCpuMoe}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Parallel (-np)"/>
+                                    <TextBox Text="{Binding Editor.Parallel}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Batch (-b)"/>
+                                    <TextBox Text="{Binding Editor.BatchSize}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="U-batch (-ub)"/>
+                                    <TextBox Text="{Binding Editor.UBatchSize}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Threads (-t)"/>
+                                    <TextBox Text="{Binding Editor.Threads}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Threads batch (-tb)"/>
+                                    <TextBox Text="{Binding Editor.ThreadsBatch}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="HTTP threads"/>
+                                    <TextBox Text="{Binding Editor.ThreadsHttp}"/>
+                                </DockPanel>
+                                <WrapPanel Margin="0,4">
+                                    <CheckBox Content="No mmap (load into RAM)" IsChecked="{Binding Editor.NoMmap}" Margin="0,0,18,0"
+                                              ToolTip.Tip="Read the whole model into memory instead of memory-mapping the file. Faster when part of the model runs on the CPU (MoE offload). Sent as --load-mode none on current llama.cpp, --no-mmap on older builds."/>
+                                    <CheckBox Content="Lock in RAM (mlock)" IsChecked="{Binding Editor.Mlock}" Margin="0,0,18,0"
+                                              ToolTip.Tip="Stop Windows from paging the model out. Avoid with models larger than about half your RAM. Sent as the matching --load-mode on current llama.cpp, --mlock on older builds."/>
+                                    <CheckBox Content="--jinja" IsChecked="{Binding Editor.Jinja}" Margin="0,0,18,0"/>
+                                    <CheckBox Content="--perf" IsChecked="{Binding Editor.Perf}"/>
+                                </WrapPanel>
 
-                            <TextBlock Classes="section" Text="RUNTIME / TEMPLATE"/>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Cache reuse (--cache-reuse)"/>
-                                <TextBox Text="{Binding Editor.CacheReuse}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Thinking level"/>
-                                <ComboBox ItemsSource="{Binding Editor.ThinkingLevels}"
-                                          SelectedIndex="{Binding Editor.ThinkingIndex, Mode=TwoWay}"
-                                          HorizontalAlignment="Left" MinWidth="220"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="chat-template-kwargs"/>
-                                <TextBox Text="{Binding Editor.ChatTemplateKwargs}"/>
-                            </DockPanel>
-                            <TextBlock Classes="muted" FontSize="11" Margin="0,0,0,0" TextWrapping="Wrap"
-                                       Text="Thinking level writes this field for you. 'Model default' keeps the model's own maximum; Low/Medium reduce it; Off disables thinking (Qwen family). Edit the JSON directly for anything custom (e.g. gpt-oss reasoning_effort high)."/>
+                                <TextBlock Classes="section" Text="RUNTIME / TEMPLATE"/>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Cache reuse (--cache-reuse)"/>
+                                    <TextBox Text="{Binding Editor.CacheReuse}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Thinking level"/>
+                                    <ComboBox ItemsSource="{Binding Editor.ThinkingLevels}"
+                                              SelectedIndex="{Binding Editor.ThinkingIndex, Mode=TwoWay}"
+                                              HorizontalAlignment="Left" MinWidth="220"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="chat-template-kwargs"/>
+                                    <TextBox Text="{Binding Editor.ChatTemplateKwargs}"/>
+                                </DockPanel>
+                                <TextBlock Classes="muted" FontSize="11" Margin="0,0,0,0" TextWrapping="Wrap"
+                                           Text="Thinking level writes this field for you. 'Model default' keeps the model's own maximum; Low/Medium reduce it; Off disables thinking (Qwen family). Edit the JSON directly for anything custom (e.g. gpt-oss reasoning_effort high)."/>
 
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="chat-template-file"/>
-                                <Button DockPanel.Dock="Right" Content="Fix from model"
-                                        Command="{Binding FixTemplateCommand}"
-                                        Margin="6,0,0,0" Padding="8,3" FontSize="11"/>
-                                <Button DockPanel.Dock="Right" Content="Browse…"
-                                        Click="BrowseTemplate_Click"
-                                        Margin="6,0,0,0" Padding="8,3" FontSize="11"/>
-                                <TextBox Text="{Binding Editor.ChatTemplateFile}"/>
-                            </DockPanel>
-                            <TextBlock Classes="muted" FontSize="11" Margin="0,0,0,0"
-                                       TextWrapping="Wrap"
-                                       Text="Overrides the model's embedded template. 'Fix from model' writes a patched copy with the strict message-order guards removed, which fixes tool-calling 400s (Claude Code / opencode). Save afterward."/>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="chat-template-file"/>
+                                    <Button DockPanel.Dock="Right" Content="Fix from model"
+                                            Command="{Binding FixTemplateCommand}"
+                                            Margin="6,0,0,0" Padding="8,3" FontSize="11"/>
+                                    <Button DockPanel.Dock="Right" Content="Browse…"
+                                            Click="BrowseTemplate_Click"
+                                            Margin="6,0,0,0" Padding="8,3" FontSize="11"/>
+                                    <TextBox Text="{Binding Editor.ChatTemplateFile}"/>
+                                </DockPanel>
+                                <TextBlock Classes="muted" FontSize="11" Margin="0,0,0,0"
+                                           TextWrapping="Wrap"
+                                           Text="Overrides the model's embedded template. 'Fix from model' writes a patched copy with the strict message-order guards removed, which fixes tool-calling 400s (Claude Code / opencode). Save afterward."/>
 
-                            <TextBlock Classes="section" Text="SAMPLING"/>
-                            <CheckBox Content="Emit sampling overrides (--temp, --top-p, ...)"
-                                      IsChecked="{Binding Editor.SamplingEnabled}"/>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Temperature (--temp)"/>
-                                <TextBox Text="{Binding Editor.Temperature}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Top-p (--top-p)"/>
-                                <TextBox Text="{Binding Editor.TopP}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Top-k (--top-k)"/>
-                                <TextBox Text="{Binding Editor.TopK}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Min-p (--min-p)"/>
-                                <TextBox Text="{Binding Editor.MinP}"/>
-                            </DockPanel>
-                            <DockPanel Classes="row">
-                                <TextBlock Classes="rowlabel" Text="Presence penalty"/>
-                                <TextBox Text="{Binding Editor.PresencePenalty}"/>
-                            </DockPanel>
+                                <TextBlock Classes="section" Text="SAMPLING"/>
+                                <CheckBox Content="Emit sampling overrides (--temp, --top-p, ...)"
+                                          IsChecked="{Binding Editor.SamplingEnabled}"/>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Temperature (--temp)"/>
+                                    <TextBox Text="{Binding Editor.Temperature}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Top-p (--top-p)"/>
+                                    <TextBox Text="{Binding Editor.TopP}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Top-k (--top-k)"/>
+                                    <TextBox Text="{Binding Editor.TopK}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Min-p (--min-p)"/>
+                                    <TextBox Text="{Binding Editor.MinP}"/>
+                                </DockPanel>
+                                <DockPanel Classes="row">
+                                    <TextBlock Classes="rowlabel" Text="Presence penalty"/>
+                                    <TextBox Text="{Binding Editor.PresencePenalty}"/>
+                                </DockPanel>
 
-                            <TextBlock Classes="section" Text="EXTRA ARGUMENTS"/>
-                            <TextBox Text="{Binding Editor.ExtraArgs}" AcceptsReturn="True"
-                                     TextWrapping="Wrap" MinHeight="48" VerticalContentAlignment="Top"/>
-                            <TextBlock Classes="muted" FontSize="11" Margin="0,4,0,0"
-                                       Text="Appended verbatim, e.g. --reasoning-preserve --rope-scaling yarn"/>
+                                <TextBlock Classes="section" Text="EXTRA ARGUMENTS"/>
+                                <TextBox Text="{Binding Editor.ExtraArgs}" AcceptsReturn="True"
+                                         TextWrapping="Wrap" MinHeight="48" VerticalContentAlignment="Top"/>
+                                <TextBlock Classes="muted" FontSize="11" Margin="0,4,0,0"
+                                           Text="Appended verbatim, e.g. --reasoning-preserve --rope-scaling yarn"/>
 
-                        </StackPanel>
+                            </StackPanel>
+                        </Expander>
                     </ScrollViewer>
 
                     <!-- Editor actions -->
@@ -440,16 +378,12 @@
                 <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
                     <TextBlock Classes="section" Text="SERVER OUTPUT" Margin="0"/>
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                        <TextBlock Text="{Binding VersionText}" FontSize="12" Opacity="0.7"
-                                   VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <Button Content="Check for updates" Command="{Binding CheckForUpdatesCommand}"
-                                Padding="10,4" Margin="0,0,8,0"/>
-                        <CheckBox Content="at startup" IsChecked="{Binding CheckUpdatesOnStartup}"
-                                  VerticalAlignment="Center" Margin="0,0,16,0"
-                                  ToolTip.Tip="Check GitHub for a newer LlamaLauncher release each time the app starts."/>
                         <TextBlock Text="{Binding ServerStatus}" Foreground="{DynamicResource AccentBrush}"
                                    FontFamily="{DynamicResource MonoFont}" FontSize="12"
                                    VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <Button Name="CopyLogButton" Content="Copy" Click="CopyLog_Click"
+                                Padding="10,4" Margin="0,0,8,0"
+                                ToolTip.Tip="Copy all server output to the clipboard."/>
                         <Button Content="Clear" Command="{Binding ClearLogCommand}" Padding="10,4"/>
                     </StackPanel>
                 </Grid>

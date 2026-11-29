@@ -1,0 +1,154 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:conv="using:Avalonia.Data.Converters"
+        x:Class="LlamaLauncher.SetupWindow"
+        Title="Llama Launcher - Setup"
+        Icon="/app.ico"
+        Width="860" MinWidth="680"
+        SizeToContent="Height" MaxHeight="900"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="{DynamicResource BgBrush}">
+
+    <Window.Styles>
+        <Style Selector="TextBlock.rowlabel">
+            <Setter Property="Width" Value="190"/>
+        </Style>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="14,10,14,12"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+        <Style Selector="Border.card TextBlock.section">
+            <Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+        <!-- Lines up checkboxes / button rows with the text boxes above them. -->
+        <Style Selector=":is(Panel).indent">
+            <Setter Property="Margin" Value="190,4,0,0"/>
+        </Style>
+    </Window.Styles>
+
+    <DockPanel Margin="16">
+
+        <!-- ================= Footer ================= -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,4,0,0">
+            <Button DockPanel.Dock="Right" Content="Close" Classes="accent" Width="110"
+                    IsCancel="True" Click="Close_Click"/>
+            <TextBlock Classes="muted" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap"
+                       Text="Changes are saved when this window closes. A new models folder is rescanned automatically."/>
+        </DockPanel>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
+            <StackPanel>
+
+                <!-- ================= llama-server ================= -->
+                <Border Classes="card">
+                    <StackPanel>
+                        <TextBlock Classes="section" Text="LLAMA-SERVER"/>
+
+                        <DockPanel Classes="row">
+                            <TextBlock Classes="rowlabel" Text="llama-server executable"/>
+                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseServer_Click" Margin="8,0,0,0"/>
+                            <TextBox Text="{Binding ServerPath}"/>
+                        </DockPanel>
+
+                        <DockPanel Classes="row">
+                            <TextBlock Classes="rowlabel" Text="Models folder"/>
+                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseModels_Click" Margin="8,0,0,0"/>
+                            <TextBox Text="{Binding ModelsFolder}"/>
+                        </DockPanel>
+
+                        <DockPanel Classes="row">
+                            <TextBlock Classes="rowlabel" Text="llama-server config.ini"/>
+                            <Button DockPanel.Dock="Right" Content="Write .ini" Command="{Binding WriteIniCommand}" Margin="8,0,0,0"/>
+                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseIni_Click" Margin="8,0,0,0"/>
+                            <TextBox Text="{Binding PresetIniPath}" Watermark="blank = config.ini next to the app"/>
+                        </DockPanel>
+
+                        <StackPanel Classes="indent">
+                            <CheckBox Content="Auto-write config.ini on save" IsChecked="{Binding WritePresetIni}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- ================= OpenCode ================= -->
+                <Border Classes="card">
+                    <StackPanel>
+                        <TextBlock Classes="section" Text="OPENCODE"/>
+
+                        <DockPanel Classes="row">
+                            <TextBlock Classes="rowlabel" Text="opencode.json"/>
+                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseOpenCode_Click" Margin="8,0,0,0"/>
+                            <TextBox Text="{Binding OpenCodePath}"/>
+                        </DockPanel>
+
+                        <StackPanel Classes="indent">
+                            <CheckBox Content="Sync context on load" IsChecked="{Binding SyncOpenCode}"/>
+                        </StackPanel>
+
+                        <TextBlock Classes="muted" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
+                                   Text="MCP servers, LSP and OpenCode YOLO-DANGEROUS stay on the main window under 'OpenCode agent tools'."/>
+                    </StackPanel>
+                </Border>
+
+                <!-- ================= Claude Code ================= -->
+                <Border Classes="card">
+                    <StackPanel>
+                        <TextBlock Classes="section" Text="CLAUDE CODE"/>
+
+                        <DockPanel Classes="row">
+                            <TextBlock Classes="rowlabel" Text="Claude Code settings.json"/>
+                            <Button DockPanel.Dock="Right" Content="Default" Command="{Binding UseDefaultClaudeCodePathCommand}"
+                                    Margin="8,0,0,0" ToolTip.Tip="Use %USERPROFILE%\.claude\settings.json"/>
+                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseClaudeCode_Click" Margin="8,0,0,0"/>
+                            <TextBox Text="{Binding ClaudeCodePath}"
+                                     Watermark="blank = off  (click Default for %USERPROFILE%\.claude\settings.json)"
+                                     ToolTip.Tip="Claude Code's user settings file. If Claude Code runs in WSL, browse to \\wsl.localhost\Ubuntu\home\YOU\.claude\settings.json instead."/>
+                        </DockPanel>
+
+                        <WrapPanel Classes="indent" Orientation="Horizontal">
+                            <Button Content="Apply" Classes="accent" Command="{Binding ApplyClaudeCodeCommand}"
+                                    Margin="0,0,8,4"
+                                    ToolTip.Tip="Point Claude Code at the running profile (or the selected one) without relaunching the server."/>
+                            <Button Content="Restore Anthropic" Command="{Binding RestoreClaudeCodeCommand}"
+                                    Margin="0,0,16,4"
+                                    ToolTip.Tip="Remove LlamaLauncher's settings so Claude Code uses Anthropic's servers and your normal login again."/>
+                            <CheckBox Content="Sync on load" Margin="0,0,16,4"
+                                      VerticalAlignment="Center" IsChecked="{Binding SyncClaudeCode}"/>
+                            <CheckBox Content="YOLO-DANGEROUS" Margin="0,0,0,4"
+                                      Foreground="{DynamicResource DangerBrush}" FontWeight="SemiBold"
+                                      VerticalAlignment="Center"
+                                      IsChecked="{Binding ClaudeCodeYolo, Mode=TwoWay}"
+                                      Click="ClaudeCodeYolo_Click"
+                                      ToolTip.Tip="Sets permissions.defaultMode to bypassPermissions: Claude Code runs every tool (shell, edits, deletes) without asking. Unchecking removes it (a mode you set yourself is left alone)."/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- ================= Updates ================= -->
+                <Border Classes="card">
+                    <StackPanel>
+                        <TextBlock Classes="section" Text="UPDATES"/>
+
+                        <DockPanel Classes="row">
+                            <TextBlock Classes="rowlabel" Text="{Binding VersionText, StringFormat='Installed: {0}'}"/>
+                            <Button Content="Check for updates" Command="{Binding CheckForUpdatesCommand}"
+                                    Margin="0,0,16,0"/>
+                            <CheckBox Content="Check at startup" IsChecked="{Binding CheckUpdatesOnStartup}"
+                                      VerticalAlignment="Center"
+                                      ToolTip.Tip="Check GitHub for a newer LlamaLauncher release each time the app starts."/>
+                        </DockPanel>
+
+                        <TextBlock Classes="muted" FontSize="11" Margin="190,4,0,0" TextWrapping="Wrap"
+                                   Text="{Binding UpdateCheckStatus}"
+                                   IsVisible="{Binding UpdateCheckStatus, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                    </StackPanel>
+                </Border>
+
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>
