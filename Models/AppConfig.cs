@@ -66,5 +66,17 @@ public sealed class AppConfig
     /// <summary>A release version the user chose to skip (e.g. "1.7"); it isn't offered again.</summary>
     public string SkippedUpdateVersion { get; set; } = string.Empty;
 
+    /// <summary>How often the live gauges ask llama-server for progress, in milliseconds.</summary>
+    public int TelemetryRefreshMs { get; set; } = 500;
+
+    /// <summary>Seconds the tok/s needle is averaged over. 0 shows the raw rate.</summary>
+    public double TelemetrySmoothingSeconds { get; set; } = 2.0;
+
+    /// <summary>When true, the best generation speed is saved per profile and shown on the dial.</summary>
+    public bool RememberBestTps { get; set; } = true;
+
+    /// <summary>Which NVIDIA GPU the live gauges read (nvidia-smi index).</summary>
+    public int GpuIndex { get; set; }
+
     public Dictionary<string, ModelConfig> Models { get; set; } = new();
 }

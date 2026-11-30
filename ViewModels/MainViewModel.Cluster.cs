@@ -1,0 +1,565 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using LlamaLauncher.Models;
+using LlamaLauncher.Mvvm;
+using LlamaLauncher.Services;
+
+namespace LlamaLauncher.ViewModels;
+
+/// <summary>
+/// The 2.2 main window: the live gauge cluster, Quick tune, the Garage, the tune sheet
+/// and the collapsible server output bar.
+/// </summary>
+public sealed partial class MainViewModel
+{
+    private static readonly int[] RefreshChoicesMs = { 250, 500, 1000 };
+    private static readonly double[] SmoothingChoices = { 0, 1, 2, 4 };
+
+    private RunHistoryService? _history;
+    private bool _ggufLoading;
+    private ServerCapabilities _caps = ServerCapabilities.Legacy;
+    private string _capsForPath = string.Empty;
+
+    public TelemetryViewModel Telemetry { get; } = new();
+
+    public RelayCommand StartStopCommand { get; private set; } = null!;
+    public RelayCommand SaveAndLoadCommand { get; private set; } = null!;
+    public RelayCommand OpenTuneSheetCommand { get; private set; } = null!;
+    public RelayCommand CloseTuneSheetCommand { get; private set; } = null!;
+    public RelayCommand ToggleLogCommand { get; private set; } = null!;
+    public RelayCommand ClearHistoryCommand { get; private set; } = null!;
+
+    private void InitializeClusterCommands()
+    {
+        StartStopCommand = new RelayCommand(_ =>
+        {
+            if (IsSelectedRunning) StopServer();
+            else LoadModel();
+        }, _ => IsSelectedRunning || CanLoad());
+
+        SaveAndLoadCommand = new RelayCommand(_ =>
+        {
+            IsTuneSheetOpen = false;
+            LoadModel();
+        }, _ => CanLoad());
+
+        OpenTuneSheetCommand = new RelayCommand(_ => IsTuneSheetOpen = true, _ => Editor is not null);
+        CloseTuneSheetCommand = new RelayCommand(_ => IsTuneSheetOpen = false);
+        ToggleLogCommand = new RelayCommand(_ => IsLogExpanded = !IsLogExpanded);
+        ClearHistoryCommand = new RelayCommand(_ =>
+        {
+            _history?.Clear();
+            AppendLog("Cleared saved run history (best speeds and measured memory).");
+            RefreshGarage();
+        });
+
+        Telemetry.BestFor = profile =>
+            RememberBestTps && _history?.Get(profile) is { BestGenTps: > 0 } s ? s.BestGenTps : double.NaN;
+        Telemetry.RequestFinished = OnRequestFinished;
+        Telemetry.PeakVramMeasured = OnPeakVramMeasured;
+        Telemetry.GpuTotalChanged += () => Dispatch(() =>
+        {
+            RefreshGarage();
+            OnEditorChanged();
+        });
+        Telemetry.PropertyChanged += OnTelemetryPropertyChanged;
+    }
+
+    // ---- Settings (Setup window) ------------------------------------------------
+
+    private int _telemetryRefreshIndex = 1;
+    /// <summary>0 = 0.25 s, 1 = 0.5 s, 2 = 1 s.</summary>
+    public int TelemetryRefreshIndex
+    {
+        get => _telemetryRefreshIndex;
+        set
+        {
+            if (value < 0 || value >= RefreshChoicesMs.Length) return;
+            if (SetProperty(ref _telemetryRefreshIndex, value)) ApplyTelemetrySettings();
+        }
+    }
+
+    private int _smoothingIndex = 2;
+    /// <summary>0 = off, 1 = 1 s, 2 = 2 s, 3 = 4 s.</summary>
+    public int SmoothingIndex
+    {
+        get => _smoothingIndex;
+        set
+        {
+            if (value < 0 || value >= SmoothingChoices.Length) return;
+            if (SetProperty(ref _smoothingIndex, value)) ApplyTelemetrySettings();
+        }
+    }
+
+    private bool _rememberBestTps = true;
+    public bool RememberBestTps { get => _rememberBestTps; set => SetProperty(ref _rememberBestTps, value); }
+
+    private int _gpuIndex;
+    public int GpuIndex
+    {
+        get => _gpuIndex;
+        set
+        {
+            if (SetProperty(ref _gpuIndex, Math.Max(0, value))) ApplyTelemetrySettings();
+        }
+    }
+
+    private void LoadClusterSettings()
+    {
+        _history = new RunHistoryService(_configService.DataDirectory);
+        _telemetryRefreshIndex = NearestIndex(RefreshChoicesMs.Select(v => (double)v).ToArray(), _config.TelemetryRefreshMs);
+        _smoothingIndex = NearestIndex(SmoothingChoices, _config.TelemetrySmoothingSeconds);
+        _rememberBestTps = _config.RememberBestTps;
+        _gpuIndex = Math.Max(0, _config.GpuIndex);
+        OnPropertyChanged(nameof(TelemetryRefreshIndex));
+        OnPropertyChanged(nameof(SmoothingIndex));
+        OnPropertyChanged(nameof(RememberBestTps));
+        OnPropertyChanged(nameof(GpuIndex));
+        UpdateClientStatuses();
+    }
+
+    private void SaveClusterSettings()
+    {
+        _config.TelemetryRefreshMs = RefreshChoicesMs[_telemetryRefreshIndex];
+        _config.TelemetrySmoothingSeconds = SmoothingChoices[_smoothingIndex];
+        _config.RememberBestTps = _rememberBestTps;
+        _config.GpuIndex = _gpuIndex;
+        UpdateClientStatuses();
+    }
+
+    private void StartTelemetry() => ApplyTelemetrySettings();
+
+    private void ApplyTelemetrySettings()
+        => Telemetry.Configure(RefreshChoicesMs[_telemetryRefreshIndex], SmoothingChoices[_smoothingIndex], _gpuIndex);
+
+    private static int NearestIndex(double[] choices, double value)
+    {
+        var best = 0;
+        for (var i = 1; i < choices.Length; i++)
+            if (Math.Abs(choices[i] - value) < Math.Abs(choices[best] - value)) best = i;
+        return best;
+    }
+
+    // ---- Panels ---------------------------------------------------------------------
+
+    private bool _isTuneSheetOpen;
+    public bool IsTuneSheetOpen
+    {
+        get => _isTuneSheetOpen;
+        set
+        {
+            if (SetProperty(ref _isTuneSheetOpen, value) && value) UpdateCommandPreview();
+        }
+    }
+
+    private bool _isLogExpanded;
+    public bool IsLogExpanded { get => _isLogExpanded; set => SetProperty(ref _isLogExpanded, value); }
+
+    private string _lastLogLine = string.Empty;
+    public string LastLogLine { get => _lastLogLine; private set => SetProperty(ref _lastLogLine, value); }
+
+    private string _openCodeStatus = string.Empty;
+    public string OpenCodeStatus { get => _openCodeStatus; private set => SetProperty(ref _openCodeStatus, value); }
+
+    private string _claudeCodeStatus = string.Empty;
+    public string ClaudeCodeStatus { get => _claudeCodeStatus; private set => SetProperty(ref _claudeCodeStatus, value); }
+
+    public bool OpenCodeOn => !string.IsNullOrWhiteSpace(OpenCodePath) && SyncOpenCode;
+    public bool ClaudeCodeOn => !string.IsNullOrWhiteSpace(ClaudeCodePath) && SyncClaudeCode;
+
+    private void UpdateClientStatuses()
+    {
+        if (string.IsNullOrWhiteSpace(OpenCodePath)) OpenCodeStatus = "Off: set opencode.json in Setup";
+        else if (!SyncOpenCode) OpenCodeStatus = "Sync on load is off";
+        else if (string.IsNullOrEmpty(OpenCodeStatus) || OpenCodeStatus.StartsWith("Off", StringComparison.Ordinal)
+                 || OpenCodeStatus.StartsWith("Sync on load", StringComparison.Ordinal))
+            OpenCodeStatus = "Syncs when a model loads";
+
+        if (string.IsNullOrWhiteSpace(ClaudeCodePath)) ClaudeCodeStatus = "Off: set settings.json in Setup";
+        else if (!SyncClaudeCode) ClaudeCodeStatus = "Sync on load is off";
+        else if (string.IsNullOrEmpty(ClaudeCodeStatus) || ClaudeCodeStatus.StartsWith("Off", StringComparison.Ordinal)
+                 || ClaudeCodeStatus.StartsWith("Sync on load", StringComparison.Ordinal))
+            ClaudeCodeStatus = "Points at the model when it loads";
+
+        OnPropertyChanged(nameof(OpenCodeOn));
+        OnPropertyChanged(nameof(ClaudeCodeOn));
+    }
+
+    // ---- Load / Stop button -------------------------------------------------------------
+
+    /// <summary>True when the server is running the selected profile (the button then stops it).</summary>
+    public bool IsSelectedRunning
+        => _runningProfile is not null && string.Equals(_runningProfile, _selectedModel?.ProfileName, StringComparison.Ordinal);
+
+    private string _startButtonText = "Load";
+    public string StartButtonText { get => _startButtonText; private set => SetProperty(ref _startButtonText, value); }
+
+    private string _startButtonDetail = "Ready";
+    public string StartButtonDetail { get => _startButtonDetail; private set => SetProperty(ref _startButtonDetail, value); }
+
+    private void UpdateStartButton()
+    {
+        if (IsSelectedRunning)
+        {
+            StartButtonText = "Stop";
+            StartButtonDetail = Telemetry.ButtonDetail;
+        }
+        else if (_runningProfile is not null)
+        {
+            StartButtonText = "Switch";
+            StartButtonDetail = Editor is { IsDirty: true } ? "Saves first" : "Load selected";
+        }
+        else
+        {
+            StartButtonText = "Load";
+            StartButtonDetail = Editor is null ? "Pick a model"
+                : !Editor.IsConfigured || Editor.IsDirty ? "Saves first"
+                : "Ready";
+        }
+        OnPropertyChanged(nameof(IsSelectedRunning));
+        StartStopCommand.RaiseCanExecuteChanged();
+    }
+
+    private void OnTelemetryPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(TelemetryViewModel.ButtonDetail) or nameof(TelemetryViewModel.IsServerRunning))
+            UpdateStartButton();
+    }
+
+    private void OnRunningProfileChanged()
+    {
+        foreach (var item in Models)
+            item.IsRunning = _runningProfile is not null && item.ProfileName == _runningProfile;
+        UpdateStartButton();
+    }
+
+    // ---- Requests finished / memory measured -----------------------------------------------
+
+    private void OnRequestFinished(string profile, double genTps, int outputTokens)
+    {
+        if (_history is null || !RememberBestTps || outputTokens < 32 || genTps <= 0) return;
+        var stats = _history.GetOrAdd(profile);
+        stats.LastGenTps = genTps;
+        if (genTps > stats.BestGenTps) stats.BestGenTps = genTps;
+        stats.UpdatedUtc = DateTime.UtcNow;
+        _history.Save();
+    }
+
+    private void OnPeakVramMeasured(ModelConfig cfg, double usedGb)
+    {
+        if (_history is null) return;
+        var stats = _history.GetOrAdd(cfg.ProfileName);
+        var signature = RunHistoryService.SignatureFor(cfg);
+        if (stats.VramSignature != signature)
+        {
+            stats.VramSignature = signature;
+            stats.PeakVramGb = usedGb;
+        }
+        else
+        {
+            stats.PeakVramGb = Math.Max(stats.PeakVramGb, usedGb);
+        }
+        stats.UpdatedUtc = DateTime.UtcNow;
+        _history.Save();
+        RefreshGarage();
+    }
+
+    // ---- Garage -----------------------------------------------------------------------
+
+    public ObservableCollection<ModelListItem> GarageModels { get; } = new();
+
+    private int _garageFilterIndex;
+    /// <summary>0 = all, 1 = fits the card, 2 = needs setup.</summary>
+    public int GarageFilterIndex
+    {
+        get => _garageFilterIndex;
+        set
+        {
+            if (value < 0) return;
+            if (SetProperty(ref _garageFilterIndex, value)) ApplyGarageFilter();
+        }
+    }
+
+    private string _garageSearch = string.Empty;
+    public string GarageSearch
+    {
+        get => _garageSearch;
+        set
+        {
+            if (SetProperty(ref _garageSearch, value ?? string.Empty)) ApplyGarageFilter();
+        }
+    }
+
+    private string _garageAllLabel = "All";
+    public string GarageAllLabel { get => _garageAllLabel; private set => SetProperty(ref _garageAllLabel, value); }
+
+    private string _garageFitsLabel = "Fits the card";
+    public string GarageFitsLabel { get => _garageFitsLabel; private set => SetProperty(ref _garageFitsLabel, value); }
+
+    private string _garageSetupLabel = "Needs setup";
+    public string GarageSetupLabel { get => _garageSetupLabel; private set => SetProperty(ref _garageSetupLabel, value); }
+
+    /// <summary>The Garage list's selection. Mirrors <see cref="SelectedModel"/>, ignoring the null a filter change sends.</summary>
+    public ModelListItem? GarageSelection
+    {
+        get => SelectedModel;
+        set
+        {
+            if (value is not null && !ReferenceEquals(value, SelectedModel)) SelectedModel = value;
+        }
+    }
+
+    private void RefreshGarage()
+    {
+        foreach (var item in Models)
+        {
+            if (_config.Models.TryGetValue(item.ProfileName, out var cfg))
+                FillDetails(item, cfg);
+            item.IsRunning = _runningProfile is not null && item.ProfileName == _runningProfile;
+        }
+
+        GarageAllLabel = $"All {Models.Count}";
+        GarageFitsLabel = $"Fits the card {Models.Count(m => m.Fits || m.IsTight)}";
+        GarageSetupLabel = $"Needs setup {Models.Count(m => m.NeedsSetup)}";
+        ApplyGarageFilter();
+        LoadGgufInfoInBackground();
+    }
+
+    private void ApplyGarageFilter()
+    {
+        var search = _garageSearch.Trim();
+        var wanted = Models.Where(m =>
+                (_garageFilterIndex != 1 || m.Fits || m.IsTight) &&
+                (_garageFilterIndex != 2 || m.NeedsSetup) &&
+                (search.Length == 0
+                 || m.ProfileName.Contains(search, StringComparison.OrdinalIgnoreCase)
+                 || m.FileName.Contains(search, StringComparison.OrdinalIgnoreCase)
+                 || m.Quant.Contains(search, StringComparison.OrdinalIgnoreCase)
+                 || m.Family.Contains(search, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        if (!GarageModels.SequenceEqual(wanted))
+        {
+            GarageModels.Clear();
+            foreach (var m in wanted) GarageModels.Add(m);
+        }
+        OnPropertyChanged(nameof(GarageSelection));
+    }
+
+    private string ModelPath(string fileName) => Path.Combine(_config.ModelsFolder, fileName);
+
+    private int LayerCountFor(string fileName)
+    {
+        var path = ModelPath(fileName);
+        return GgufInfoReader.IsCached(path) ? GgufInfoReader.Get(path)?.BlockCount ?? 0 : 0;
+    }
+
+    private GgufInfo? CachedInfo(string fileName)
+    {
+        var path = ModelPath(fileName);
+        return GgufInfoReader.IsCached(path) ? GgufInfoReader.Get(path) : null;
+    }
+
+    private static long FileBytes(string path)
+    {
+        try
+        {
+            var f = new FileInfo(path);
+            return f.Exists ? f.Length : 0;
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
+    }
+
+    private (VramEstimate Estimate, double TotalGb, bool Measured) EstimateFor(ModelConfig cfg)
+    {
+        var info = CachedInfo(cfg.FileName);
+        var estimate = VramEstimator.Estimate(cfg, info, FileBytes(ModelPath(cfg.FileName)));
+        var total = estimate.TotalGb;
+
+        if (_history?.Get(cfg.ProfileName) is { PeakVramGb: > 0 } stats
+            && stats.VramSignature == RunHistoryService.SignatureFor(cfg))
+            return (estimate, stats.PeakVramGb, true);
+
+        return (estimate, total, false);
+    }
+
+    private void FillDetails(ModelListItem item, ModelConfig cfg)
+    {
+        var info = CachedInfo(cfg.FileName);
+        item.Family = ModelNaming.Family(cfg.FileName) + (info?.IsMoe == true ? " MoE" : string.Empty);
+        item.Quant = ModelNaming.Quant(cfg.FileName);
+        item.ContextLabel = ModelNaming.ContextLabel(cfg.ContextSize);
+        item.ExtraChip = cfg.NCpuMoe > 0 ? $"{cfg.NCpuMoe} on CPU" : string.Empty;
+        item.FileSizeGb = FileBytes(ModelPath(cfg.FileName)) / (1024d * 1024 * 1024);
+
+        var (estimate, total, measured) = EstimateFor(cfg);
+        var capacity = Telemetry.GpuTotalGb;
+        ApplyFit(total, estimate, capacity, measured,
+            (w, c, cap, label, text, fits, tight, over, tip) =>
+            {
+                item.FitWeightsGb = w;
+                item.FitCacheGb = c;
+                item.CapacityGb = cap;
+                item.FitLabel = label;
+                item.FitText = text;
+                item.Fits = fits;
+                item.IsTight = tight;
+                item.IsOver = over;
+                item.FitTooltip = tip;
+            });
+    }
+
+    private delegate void FitSink(double weights, double cache, double capacity, string label, string text,
+                                  bool fits, bool tight, bool over, string tooltip);
+
+    private static void ApplyFit(double total, VramEstimate estimate, double capacity, bool measured, FitSink sink)
+    {
+        // Split the (possibly measured) total in the estimate's proportions for the bar.
+        var estTotal = estimate.TotalGb;
+        var cacheShare = estTotal > 0 ? estimate.KvGb / estTotal : 0;
+        var cache = total * cacheShare;
+        var weights = total - cache;
+
+        var source = measured
+            ? "Measured on your last run with these settings."
+            : estimate.KvKnown
+                ? "Estimated from the file size and the KV cache for this context. The real figure replaces it after the model runs."
+                : "Estimated from the file size only (the model's header couldn't be read). The real figure replaces it after the model runs.";
+
+        if (capacity <= 0)
+        {
+            sink(weights, cache, Math.Max(16, total), "Estimate", $"about {total:0.0} GB", true, false, false,
+                 source + " Card size unknown: nvidia-smi isn't available.");
+            return;
+        }
+
+        var over = total > capacity;
+        var tight = !over && total > capacity * 0.94;
+        var label = over ? "Over" : tight ? "Tight" : measured ? "Fits" : "Fits (est.)";
+        sink(weights, cache, capacity, label, $"{total:0.0} / {capacity:0} GB", !over && !tight, tight, over, source);
+    }
+
+    private void LoadGgufInfoInBackground()
+    {
+        if (_ggufLoading) return;
+        var paths = Models.Select(m => ModelPath(m.FileName)).Where(p => !GgufInfoReader.IsCached(p)).Distinct().ToList();
+        if (paths.Count == 0) return;
+
+        _ggufLoading = true;
+        Task.Run(() =>
+        {
+            foreach (var p in paths) GgufInfoReader.Get(p);
+        }).ContinueWith(_ => Dispatch(() =>
+        {
+            _ggufLoading = false;
+            RefreshGarage();
+            if (Editor is not null) Editor.LayerCount = LayerCountFor(Editor.FileName);
+            OnEditorChanged();
+        }), TaskScheduler.Default);
+    }
+
+    // ---- Editor-derived state (Quick tune, tune sheet) ---------------------------------------
+
+    private double _editorFitWeights;
+    public double EditorFitWeights { get => _editorFitWeights; private set => SetProperty(ref _editorFitWeights, value); }
+
+    private double _editorFitCache;
+    public double EditorFitCache { get => _editorFitCache; private set => SetProperty(ref _editorFitCache, value); }
+
+    private double _editorFitCapacity = 16;
+    public double EditorFitCapacity { get => _editorFitCapacity; private set => SetProperty(ref _editorFitCapacity, value); }
+
+    private string _editorFitText = string.Empty;
+    public string EditorFitText { get => _editorFitText; private set => SetProperty(ref _editorFitText, value); }
+
+    private string _editorFitDetail = string.Empty;
+    public string EditorFitDetail { get => _editorFitDetail; private set => SetProperty(ref _editorFitDetail, value); }
+
+    private bool _editorFitOver;
+    public bool EditorFitOver { get => _editorFitOver; private set => SetProperty(ref _editorFitOver, value); }
+
+    private bool _editorFitTight;
+    public bool EditorFitTight { get => _editorFitTight; private set => SetProperty(ref _editorFitTight, value); }
+
+    private string _commandPreview = string.Empty;
+    public string CommandPreview { get => _commandPreview; private set => SetProperty(ref _commandPreview, value); }
+
+    private void OnEditorChanged()
+    {
+        OnPropertyChanged(nameof(GarageSelection));
+        UpdateStartButton();
+        OpenTuneSheetCommand?.RaiseCanExecuteChanged();
+
+        if (Editor is null)
+        {
+            Telemetry.SetStoppedModel("No model selected", "Pick one in the Garage", 0);
+            EditorFitText = string.Empty;
+            EditorFitDetail = string.Empty;
+            CommandPreview = string.Empty;
+            if (IsTuneSheetOpen) IsTuneSheetOpen = false;
+            return;
+        }
+
+        var cfg = Editor.ToModel();
+        var quant = ModelNaming.Quant(cfg.FileName);
+        var sizeGb = FileBytes(ModelPath(cfg.FileName)) / (1024d * 1024 * 1024);
+        var detail = string.Join(", ", new[]
+        {
+            quant,
+            sizeGb > 0 ? sizeGb.ToString("0.0", CultureInfo.InvariantCulture) + " GB file" : "file missing",
+            Editor.IsConfigured ? "not loaded" : "not set up yet"
+        }.Where(s => !string.IsNullOrEmpty(s)));
+        Telemetry.SetStoppedModel(Editor.ProfileName, detail, cfg.ContextSize);
+
+        var (estimate, total, measured) = EstimateFor(cfg);
+        ApplyFit(total, estimate, Telemetry.GpuTotalGb, measured,
+            (w, c, cap, label, text, fits, tight, over, tip) =>
+            {
+                EditorFitWeights = w;
+                EditorFitCache = c;
+                EditorFitCapacity = cap;
+                EditorFitOver = over;
+                EditorFitTight = tight;
+                EditorFitText = (measured ? "Measured " : "Estimated ") + text.Replace("about ", string.Empty);
+                EditorFitDetail = over
+                    ? "Over the card. Lower the context, use a smaller KV cache type, or move layers to the CPU."
+                    : tight
+                        ? "Close to the limit. Other programs using the GPU could push it over."
+                        : measured ? "Fits, based on the last run." : "Should fit.";
+            });
+
+        if (IsTuneSheetOpen) UpdateCommandPreview();
+    }
+
+    private void UpdateCommandPreview()
+    {
+        if (Editor is null)
+        {
+            CommandPreview = string.Empty;
+            return;
+        }
+
+        if (!string.Equals(_capsForPath, ServerPath, StringComparison.Ordinal))
+        {
+            _capsForPath = ServerPath;
+            _caps = ServerCapabilities.Detect(ServerPath);
+        }
+
+        var exe = string.IsNullOrWhiteSpace(ServerPath) ? "llama-server" : Path.GetFileName(ServerPath);
+        CommandPreview = exe + " " + _launcher.BuildArguments(Editor.ToModel(), _config.ModelsFolder, _caps);
+    }
+
+    /// <summary>Text for the server output bar's toggle.</summary>
+    public IReadOnlyList<string> RefreshChoices { get; } = new[] { "0.25 s", "0.5 s", "1 s" };
+
+    public IReadOnlyList<string> SmoothingChoicesText { get; } = new[] { "Off", "1 s", "2 s", "4 s" };
+}

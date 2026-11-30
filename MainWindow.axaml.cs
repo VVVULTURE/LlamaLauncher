@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -17,6 +18,7 @@ public partial class MainWindow : Window
     private readonly MainViewModel _viewModel = new();
     private ScrollViewer? _logScroller;
     private Button? _copyLogButton;
+    private Button? _copyCommandButton;
     private SetupWindow? _setupWindow;
 
     public MainWindow()
@@ -25,6 +27,7 @@ public partial class MainWindow : Window
 
         _logScroller = this.FindControl<ScrollViewer>("LogScroller");
         _copyLogButton = this.FindControl<Button>("CopyLogButton");
+        _copyCommandButton = this.FindControl<Button>("CopyCommandButton");
         DataContext = _viewModel;
         _viewModel.ConfirmConfigSync = ConfirmConfigSyncAsync;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -105,18 +108,38 @@ public partial class MainWindow : Window
         return proceed;
     }
 
-    /// <summary>Asks for confirmation when OpenCode YOLO-DANGEROUS is switched on; reverts it if declined.</summary>
-    private async void YoloDangerous_Click(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not CheckBox { IsChecked: true }) return;
-        if (!await Dialogs.ConfirmYoloAsync(this, "OpenCode", "opencode.json"))
-            _viewModel.YoloDangerous = false;
-    }
-
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.LogText))
+        if (e.PropertyName is nameof(MainViewModel.LogText) or nameof(MainViewModel.IsLogExpanded))
             Dispatcher.UIThread.Post(ScrollLogToEnd, DispatcherPriority.Background);
+    }
+
+    /// <summary>Clicking the dimmed area beside the tune sheet closes it (edits stay until saved or cancelled).</summary>
+    private void Scrim_PointerPressed(object? sender, PointerPressedEventArgs e)
+        => _viewModel.IsTuneSheetOpen = false;
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _viewModel.IsTuneSheetOpen)
+        {
+            _viewModel.IsTuneSheetOpen = false;
+            e.Handled = true;
+            return;
+        }
+        base.OnKeyDown(e);
+    }
+
+    /// <summary>Copies the tune sheet's llama-server command line.</summary>
+    private async void CopyCommand_Click(object? sender, RoutedEventArgs e)
+    {
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is null || string.IsNullOrEmpty(_viewModel.CommandPreview)) return;
+
+        await clipboard.SetTextAsync(_viewModel.CommandPreview);
+        if (_copyCommandButton is null) return;
+        _copyCommandButton.Content = "Copied";
+        await Task.Delay(1500);
+        _copyCommandButton.Content = "Copy command";
     }
 
     private void ScrollLogToEnd()
@@ -158,7 +181,7 @@ public partial class MainWindow : Window
         if (_copyLogButton is null) return;
         _copyLogButton.Content = "Copied";
         await Task.Delay(1500);
-        _copyLogButton.Content = "Copy";
+        _copyLogButton.Content = "Copy log";
     }
 
     private async void BrowseTemplate_Click(object? sender, RoutedEventArgs e)

@@ -1,5 +1,6 @@
 using System;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using LlamaLauncher.ViewModels;
@@ -8,7 +9,7 @@ namespace LlamaLauncher;
 
 /// <summary>
 /// The gear "Setup" screen: paths for llama-server, the models folder, config.ini,
-/// opencode.json and Claude Code, plus update options. It edits the same
+/// opencode.json and Claude Code, the live-gauge options, and updates. It edits the same
 /// <see cref="MainViewModel"/> as the main window and saves when it closes.
 /// </summary>
 public partial class SetupWindow : Window
@@ -38,9 +39,17 @@ public partial class SetupWindow : Window
     /// <summary>Asks for confirmation when Claude Code YOLO-DANGEROUS is switched on; reverts it if declined.</summary>
     private async void ClaudeCodeYolo_Click(object? sender, RoutedEventArgs e)
     {
-        if (_viewModel is null || sender is not CheckBox { IsChecked: true }) return;
+        if (_viewModel is null || sender is not ToggleButton { IsChecked: true }) return;
         if (!await Dialogs.ConfirmYoloAsync(this, "Claude Code", "Claude Code's settings.json"))
             _viewModel.ClaudeCodeYolo = false;
+    }
+
+    /// <summary>Asks for confirmation when OpenCode YOLO-DANGEROUS is switched on; reverts it if declined.</summary>
+    private async void OpenCodeYolo_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || sender is not ToggleButton { IsChecked: true }) return;
+        if (!await Dialogs.ConfirmYoloAsync(this, "OpenCode", "opencode.json"))
+            _viewModel.YoloDangerous = false;
     }
 
     private async void BrowseServer_Click(object? sender, RoutedEventArgs e)

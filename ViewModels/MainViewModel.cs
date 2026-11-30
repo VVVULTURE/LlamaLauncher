@@ -51,13 +51,20 @@ public sealed partial class MainViewModel : ObservableObject
         FixTemplateCommand = new RelayCommand(_ => FixTemplate(),
             _ => Editor is not null && !string.IsNullOrWhiteSpace(Editor.FileName));
         InitializeUpdateCommands();
+        InitializeClusterCommands();
 
-        _launcher.OutputReceived += line => Dispatch(() => AppendLog(line));
+        _launcher.OutputReceived += line => Dispatch(() =>
+        {
+            AppendLog(line);
+            Telemetry.OnLogLine(line);
+        });
         _launcher.Exited += code => Dispatch(() =>
         {
             ServerStatus = $"Exited (code {code})";
             _runningProfile = null;
             AppendLog($"[server exited with code {code}]");
+            Telemetry.OnServerStopped();
+            OnRunningProfileChanged();
             RaiseCommands();
         });
     }
@@ -178,6 +185,7 @@ public sealed partial class MainViewModel : ObservableObject
         SyncClaudeCode = _config.SyncClaudeCodeOnLoad;
         ClaudeCodeYolo = _config.ClaudeCodeYoloDangerous;
         CheckUpdatesOnStartup = _config.CheckForUpdatesOnStartup;
+        LoadClusterSettings();
 
         var enabledIds = new HashSet<string>(
             _config.EnabledMcpServers ?? McpCatalog.DefaultEnabledIds(), StringComparer.OrdinalIgnoreCase);
@@ -186,6 +194,7 @@ public sealed partial class MainViewModel : ObservableObject
             McpServers.Add(new McpOption(def, enabledIds.Contains(def.Id)));
 
         ScanAndMerge();
+        StartTelemetry();
         UpdateService.CleanupAfterUpgrade();
         AppendLog($"LlamaLauncher {VersionText}");
         AppendLog($"Config: {_configService.ConfigPath}");
@@ -212,6 +221,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         PersistSettings();
         _launcher.Stop();
+        Telemetry.Dispose();
     }
 
     private void PersistSettings()
@@ -229,6 +239,7 @@ public sealed partial class MainViewModel : ObservableObject
         _config.ClaudeCodeYoloDangerous = ClaudeCodeYolo;
         _config.CheckForUpdatesOnStartup = CheckUpdatesOnStartup;
         _config.EnabledMcpServers = McpServers.Where(o => o.IsEnabled).Select(o => o.Id).ToList();
+        SaveClusterSettings();
         SaveConfig();
     }
 
@@ -356,6 +367,8 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (target is not null)
             SelectedModel = Models.FirstOrDefault(m => m.ProfileName == target);
+
+        RefreshGarage();
     }
 
     private void BuildEditor()
@@ -364,6 +377,7 @@ public sealed partial class MainViewModel : ObservableObject
             _config.Models.TryGetValue(_selectedModel.ProfileName, out var cfg))
         {
             var editor = new ModelConfigViewModel(cfg.Clone());
+            editor.LayerCount = LayerCountFor(cfg.FileName);
             editor.PropertyChanged += OnEditorPropertyChanged;
             Editor = editor;
         }
@@ -371,6 +385,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             Editor = null;
         }
+        OnEditorChanged();
     }
 
     private void OnEditorPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -380,6 +395,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             RaiseCommands();
         }
+        OnEditorChanged();
     }
 
     private void Save()
@@ -399,7 +415,10 @@ public sealed partial class MainViewModel : ObservableObject
         model.ProfileName = newKey;
 
         if (!string.Equals(newKey, oldKey, StringComparison.Ordinal))
+        {
             _config.Models.Remove(oldKey);
+            _history?.Rename(oldKey, newKey);
+        }
         _config.Models[newKey] = model;
         SaveConfig();
 
@@ -414,8 +433,9 @@ public sealed partial class MainViewModel : ObservableObject
         RaiseCommands();
     }
 
+    /// <summary>Load saves first when the profile has unsaved or first-time settings.</summary>
     private bool CanLoad()
-        => Editor is { IsConfigured: true, IsDirty: false }
+        => Editor is not null
            && _selectedModel is not null && _onDisk.Contains(_selectedModel.FileName);
 
     /// <summary>
@@ -471,6 +491,7 @@ public sealed partial class MainViewModel : ObservableObject
         var result = _claudeCode.Sync(ClaudeCodePath, cfg.Alias, cfg.ContextSize, cfg.Host, cfg.Port,
                                       ClaudeCodeYolo);
         AppendLog("Claude Code: " + result.Message);
+        ClaudeCodeStatus = result.Changed ? $"Pointed at {cfg.Alias}" : "Not synced: " + result.Message;
         if (result.Changed)
             AppendLog("Claude Code: restart claude (or start a new session) to pick up the model.");
     }
@@ -512,16 +533,18 @@ public sealed partial class MainViewModel : ObservableObject
         PersistSettings();
         var result = _claudeCode.Restore(ClaudeCodePath);
         AppendLog("Claude Code: " + result.Message);
+        ClaudeCodeStatus = "Using Anthropic (restored)";
     }
 
     private async void LoadModel()
     {
         if (Editor is null || _selectedModel is null) return;
 
+        // Quick tune and the tune sheet edit the profile; Load keeps those edits.
         if (!Editor.IsConfigured || Editor.IsDirty)
         {
-            AppendLog("Save the profile before loading it.");
-            return;
+            Save();
+            if (Editor is null || _selectedModel is null) return;
         }
 
         if (!_config.Models.TryGetValue(_selectedModel.ProfileName, out var cfg))
@@ -536,6 +559,8 @@ public sealed partial class MainViewModel : ObservableObject
             _launcher.Start(ServerPath, cfg, ModelsFolder);
             ServerStatus = $"Running: {cfg.ProfileName}";
             _runningProfile = cfg.ProfileName;
+            Telemetry.OnServerStarted(cfg.Clone());
+            OnRunningProfileChanged();
 
             var syncOpenCode = SyncOpenCode && !string.IsNullOrWhiteSpace(OpenCodePath);
             var syncClaudeCode = SyncClaudeCode && !string.IsNullOrWhiteSpace(ClaudeCodePath);
@@ -566,6 +591,9 @@ public sealed partial class MainViewModel : ObservableObject
                                                     cfg.ContextSize, cfg.Host, cfg.Port, BuildFeatures(),
                                                     vision: ExtraArgs.HasVision(cfg.ExtraArgs, ModelsFolder));
                         AppendLog("OpenCode: " + result.Message);
+                        OpenCodeStatus = result.Changed
+                            ? $"Synced, context {cfg.ContextSize:N0}"
+                            : "Not synced: " + result.Message;
                     }
                     if (syncClaudeCode)
                         SyncClaudeCodeFor(cfg);
@@ -573,6 +601,8 @@ public sealed partial class MainViewModel : ObservableObject
                 else
                 {
                     AppendLog("Agent config update skipped (declined).");
+                    if (syncOpenCode) OpenCodeStatus = "Skipped for this load";
+                    if (syncClaudeCode) ClaudeCodeStatus = "Skipped for this load";
                 }
             }
         }
@@ -580,6 +610,9 @@ public sealed partial class MainViewModel : ObservableObject
         {
             ServerStatus = "Error";
             AppendLog($"Failed to start server: {ex.Message}");
+            _runningProfile = null;
+            Telemetry.OnServerStopped();
+            OnRunningProfileChanged();
         }
 
         RaiseCommands();
@@ -591,6 +624,8 @@ public sealed partial class MainViewModel : ObservableObject
         _runningProfile = null;
         ServerStatus = "Stopped";
         AppendLog("[server stopped]");
+        Telemetry.OnServerStopped();
+        OnRunningProfileChanged();
         RaiseCommands();
     }
 
@@ -654,6 +689,8 @@ public sealed partial class MainViewModel : ObservableObject
         CancelCommand.RaiseCanExecuteChanged();
         LoadCommand.RaiseCanExecuteChanged();
         StopCommand.RaiseCanExecuteChanged();
+        StartStopCommand?.RaiseCanExecuteChanged();
+        SaveAndLoadCommand?.RaiseCanExecuteChanged();
         DuplicateCommand.RaiseCanExecuteChanged();
         DeleteProfileCommand.RaiseCanExecuteChanged();
         FixTemplateCommand.RaiseCanExecuteChanged();
@@ -665,6 +702,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _logText = _logText.Length == 0 ? line : _logText + "\n" + line;
         OnPropertyChanged(nameof(LogText));
+        if (!string.IsNullOrWhiteSpace(line)) LastLogLine = line.Trim();
     }
 
     private static void Dispatch(Action action)

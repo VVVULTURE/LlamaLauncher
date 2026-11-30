@@ -1,400 +1,955 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:conv="using:Avalonia.Data.Converters"
+        xmlns:c="using:LlamaLauncher.Controls"
         x:Class="LlamaLauncher.MainWindow"
         Title="Llama Launcher"
         Icon="/app.ico"
-        Width="1180" Height="820" MinWidth="900" MinHeight="600"
+        Width="1440" Height="900" MinWidth="1100" MinHeight="740"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgBrush}">
 
-    <Grid Margin="16">
+    <Window.Styles>
+        <!-- Readouts: amber / blue / teal while live, grey otherwise. -->
+        <Style Selector="TextBlock.genval">
+            <Setter Property="Foreground" Value="{DynamicResource GenBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.genval.dim, TextBlock.promptval.dim">
+            <Setter Property="Foreground" Value="#6E7E99"/>
+        </Style>
+        <Style Selector="TextBlock.promptval">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.unit">
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+        </Style>
+
+        <!-- The glowing ring around the Load / Stop button. -->
+        <Style Selector="Border.ring">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="BoxShadow" Value="0 0 26 6 #594FE0C8"/>
+        </Style>
+        <Style Selector="Border.ring.load">
+            <Setter Property="BorderBrush" Value="{DynamicResource WarnBrush}"/>
+            <Setter Property="BoxShadow" Value="0 0 26 6 #59FFB020"/>
+        </Style>
+        <Style Selector="TextBlock.ringsub">
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.ringsub.load">
+            <Setter Property="Foreground" Value="{DynamicResource WarnBrush}"/>
+        </Style>
+
+        <!-- Small gauge cards. -->
+        <Style Selector="TextBlock.tag">
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource FaintBrush}"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+        </Style>
+        <Style Selector="TextBlock.tag.last">
+            <Setter Property="Foreground" Value="#C9A35A"/>
+        </Style>
+        <Style Selector="TextBlock.minival">
+            <Setter Property="FontFamily" Value="{StaticResource CondFont}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="24"/>
+        </Style>
+
+        <!-- Garage fit labels. -->
+        <Style Selector="TextBlock.fit">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.fit.tight">
+            <Setter Property="Foreground" Value="{DynamicResource WarnBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.fit.over">
+            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+        </Style>
+
+        <!-- Tune sheet memory banner. -->
+        <Style Selector="Border.fitbanner">
+            <Setter Property="Background" Value="#1C2B33"/>
+            <Setter Property="BorderBrush" Value="#2B5A58"/>
+        </Style>
+        <Style Selector="Border.fitbanner.tight">
+            <Setter Property="Background" Value="#2C2A24"/>
+            <Setter Property="BorderBrush" Value="#5A4A22"/>
+        </Style>
+        <Style Selector="Border.fitbanner.over">
+            <Setter Property="Background" Value="#2A1C24"/>
+            <Setter Property="BorderBrush" Value="#6A2E3A"/>
+        </Style>
+
+        <Style Selector="Path.chev">
+            <Setter Property="RenderTransform" Value="rotate(0deg)"/>
+        </Style>
+        <Style Selector="Path.chev.open">
+            <Setter Property="RenderTransform" Value="rotate(180deg)"/>
+        </Style>
+
+        <Style Selector="Border.toolrow">
+            <Setter Property="BorderBrush" Value="#2A3650"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="Padding" Value="0,6"/>
+        </Style>
+    </Window.Styles>
+
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="54"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="220" MinHeight="120"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- ================= Update banner (only when a newer release exists) ================= -->
-        <Border Grid.Row="0" IsVisible="{Binding UpdateBannerVisible}"
-                Background="#0E2A2E" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
-                CornerRadius="10" Padding="14,10" Margin="0,0,0,12">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="Release notes" Command="{Binding ReleaseNotesCommand}" Margin="0,0,8,0"/>
-                    <Button Content="Skip this version" Command="{Binding SkipUpdateCommand}" Margin="0,0,8,0"/>
-                    <Button Content="Later" Command="{Binding DismissUpdateCommand}" Margin="0,0,8,0"/>
-                    <Button Content="{Binding UpgradeButtonText}" Classes="accent"
-                            Command="{Binding UpgradeCommand}" FontWeight="SemiBold"/>
+        <!-- ================= Top bar ================= -->
+        <Border Grid.Row="0" Background="{DynamicResource TopBarBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+            <DockPanel Margin="20,0">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <!-- Update notice (only when a newer release exists). -->
+                    <Border IsVisible="{Binding UpdateBannerVisible}" Background="#2C2A24"
+                            BorderBrush="#5A4A22" BorderThickness="1" CornerRadius="16" Padding="12,3,4,3"
+                            ToolTip.Tip="{Binding UpdateDetail}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="{Binding UpdateMessage}" Foreground="{DynamicResource WarnBrush}"
+                                       FontSize="12.5" VerticalAlignment="Center" MaxWidth="420"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <Button Classes="small primary" Content="{Binding UpgradeButtonText}"
+                                    Command="{Binding UpgradeCommand}" CornerRadius="12"/>
+                            <Button Classes="small" Content="More" CornerRadius="12">
+                                <Button.Flyout>
+                                    <MenuFlyout>
+                                        <MenuItem Header="Release notes" Command="{Binding ReleaseNotesCommand}"/>
+                                        <MenuItem Header="Skip this version" Command="{Binding SkipUpdateCommand}"/>
+                                        <MenuItem Header="Later" Command="{Binding DismissUpdateCommand}"/>
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                    <Button Content="Rescan models" Command="{Binding RescanCommand}"
+                            ToolTip.Tip="Look for new .gguf files in the models folder."/>
+                    <Button Classes="icon" Click="Setup_Click"
+                            ToolTip.Tip="Setup: llama-server, models folder, config.ini, OpenCode, Claude Code, live gauges and updates">
+                        <PathIcon Data="{StaticResource GearIcon}" Width="18" Height="18"/>
+                    </Button>
                 </StackPanel>
-                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                    <TextBlock Text="{Binding UpdateMessage}" FontWeight="SemiBold"
-                               Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"/>
-                    <TextBlock Text="{Binding UpdateDetail}" FontSize="12" Margin="0,2,0,0"
-                               Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap"/>
+
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Canvas Width="26" Height="26">
+                        <Path Data="M4,19 A10,10 0 1 1 22,19" Stroke="{DynamicResource AccentBrush}"
+                              StrokeThickness="2.6" StrokeLineCap="Round"/>
+                        <Path Data="M13,13 L19,8" Stroke="White" StrokeThickness="2.4" StrokeLineCap="Round"/>
+                        <Ellipse Canvas.Left="10.6" Canvas.Top="10.6" Width="4.8" Height="4.8" Fill="White"/>
+                    </Canvas>
+                    <TextBlock Text="LlamaLauncher" FontFamily="{StaticResource CondFont}" FontWeight="Bold"
+                               FontSize="22" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding VersionText}" Classes="sub" VerticalAlignment="Center" Margin="0,4,0,0"/>
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <!-- ================= Top bar =================
-             Paths, Claude Code and update options live in the gear Setup window (SetupWindow.axaml).
-             The OpenCode agent tools (MCP + LSP) stay here because they change per session. -->
-        <Border Grid.Row="1" Background="{DynamicResource PanelBrush}"
-                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                CornerRadius="10" Padding="14,10" Margin="0,0,0,12">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
-                            VerticalAlignment="Top" Margin="12,0,0,0">
-                    <Button Content="Rescan" Command="{Binding RescanCommand}" Margin="0,0,8,0"
-                            ToolTip.Tip="Rescan the models folder for new .gguf files."/>
-                    <Button Content="Stop Server" Classes="danger" Command="{Binding StopCommand}" Margin="0,0,8,0"/>
-                    <Button Click="Setup_Click"
-                            ToolTip.Tip="Setup: llama-server, models folder, config.ini, opencode.json, Claude Code and updates">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <PathIcon Data="{StaticResource GearIcon}" Width="16" Height="16"/>
-                            <TextBlock Text="Setup" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
+        <!-- ================= Main: agent tools | cluster | quick tune ================= -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="300"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="320"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Agent tools -->
+            <DockPanel Grid.Column="0" Margin="20,16,10,8">
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock Classes="h" Text="Agent tools"/>
+                    <TextBlock Classes="sub" Text="Turned on in opencode.json when you load" Margin="0,2,0,8"/>
                 </StackPanel>
 
-                <!-- OpenCode agent tools: MCP servers + LSP, written to opencode.json -->
-                <Expander HorizontalAlignment="Stretch" VerticalAlignment="Top"
-                          Header="OpenCode agent tools (MCP servers + LSP)">
-                    <StackPanel Spacing="8">
+                <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,10,0,0">
+                    <Border Classes="card" Padding="12,8">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Apply to opencode.json"
-                                    Classes="accent" Command="{Binding ApplyOpenCodeFeaturesCommand}"/>
-                            <CheckBox Content="Enable LSP (C# diagnostics after every edit)"
-                                      VerticalAlignment="Center" IsChecked="{Binding EnableLsp}"/>
+                            <Ellipse Classes="dot" Classes.on="{Binding OpenCodeOn}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                            <StackPanel>
+                                <TextBlock Text="OpenCode" FontWeight="SemiBold" FontSize="13.5"/>
+                                <TextBlock Classes="sub" Text="{Binding OpenCodeStatus}" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
                         </DockPanel>
+                    </Border>
+                    <Border Classes="card" Padding="12,8">
+                        <DockPanel>
+                            <Ellipse Classes="dot" Classes.on="{Binding ClaudeCodeOn}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                            <StackPanel>
+                                <TextBlock Text="Claude Code" FontWeight="SemiBold" FontSize="13.5"/>
+                                <TextBlock Classes="sub" Text="{Binding ClaudeCodeStatus}" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
 
-                        <CheckBox Content="YOLO-DANGEROUS (allow every tool without asking)"
-                                  Foreground="{DynamicResource DangerBrush}" FontWeight="SemiBold"
-                                  IsChecked="{Binding YoloDangerous, Mode=TwoWay}"
-                                  Click="YoloDangerous_Click"
-                                  ToolTip.Tip="Writes a permission block to opencode.json that lets the agent run any shell command, edit or delete any file, and reach directories outside the project without prompting. Unchecking removes that block (a permission block you wrote yourself is left alone)."/>
+                <Button DockPanel.Dock="Bottom" Classes="small outline" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center" Margin="0,10,0,0"
+                        Content="Apply tools to opencode.json now" Command="{Binding ApplyOpenCodeFeaturesCommand}"
+                        ToolTip.Tip="Writes these selections to opencode.json without loading a model. Restart OpenCode afterwards."/>
 
-                        <TextBlock Classes="muted" FontSize="11" TextWrapping="Wrap"
-                                   Text="Checked servers are enabled in opencode.json on Launch and on Apply; unchecked ones are disabled, never deleted. Entries you already configured keep their settings. Every server adds tool definitions to the prompt, so keep the list short for local models. Hover a server for its requirements."/>
-
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
+                    <StackPanel>
+                        <Border Classes="toolrow">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding EnableLsp}"/>
+                                <TextBlock Text="C# LSP diagnostics" VerticalAlignment="Center" FontSize="13.5"
+                                           ToolTip.Tip="Turns on OpenCode's built-in LSP servers, so the agent sees C# compiler errors after every edit."/>
+                            </DockPanel>
+                        </Border>
                         <ItemsControl ItemsSource="{Binding McpServers}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel Orientation="Horizontal"/>
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <CheckBox Width="250" Margin="0,0,8,0"
-                                              Content="{Binding DisplayName}"
-                                              IsChecked="{Binding IsEnabled, Mode=TwoWay}"
-                                              ToolTip.Tip="{Binding Tooltip}"/>
+                                    <Border Classes="toolrow">
+                                        <DockPanel>
+                                            <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding IsEnabled, Mode=TwoWay}"/>
+                                            <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" FontSize="13.5"
+                                                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Tooltip}"/>
+                                        </DockPanel>
+                                    </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
-                </Expander>
+                </ScrollViewer>
             </DockPanel>
-        </Border>
 
-        <!-- ================= Main content ================= -->
-        <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="320" MinWidth="240"/>
-                <ColumnDefinition Width="6"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
+            <!-- Live gauge cluster. Laid out on a fixed 820 x 588 grid and scaled to fit. -->
+            <Viewbox Grid.Column="1" Stretch="Uniform" Margin="0,8,0,4">
+                <Grid Width="820" Height="588">
+                    <!-- Centre: generation speed -->
+                    <c:Gauge Width="388" Height="388" Margin="216,46,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                             Radius="150" Maximum="{Binding Telemetry.GenMax}"
+                             MinorStep="{Binding Telemetry.GenMinorStep}" LabelStep="{Binding Telemetry.GenLabelStep}"
+                             Value="{Binding Telemetry.GenValue}" Ghost="{Binding Telemetry.GenGhost}"
+                             Fill="{DynamicResource GenBrush}"/>
 
-            <!-- Profile list -->
-            <Border Grid.Column="0" Background="{DynamicResource PanelBrush}"
-                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                    CornerRadius="10" Padding="8">
-                <DockPanel>
-                    <Grid DockPanel.Dock="Top" Margin="6,4,4,8">
-                        <TextBlock Classes="section" Text="PROFILES" Margin="0"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Content="Duplicate" Command="{Binding DuplicateCommand}"
-                                    Padding="8,3" FontSize="11" Margin="0,0,6,0"/>
-                            <Button Content="Delete" Classes="danger" Command="{Binding DeleteProfileCommand}"
-                                    Padding="8,3" FontSize="11"/>
+                    <!-- Left: prompt reading speed -->
+                    <c:Gauge Width="232" Height="232" Margin="6,184,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                             Radius="72" Maximum="{Binding Telemetry.PromptMax}"
+                             MinorStep="{Binding Telemetry.PromptMinorStep}" LabelStep="{Binding Telemetry.PromptLabelStep}"
+                             Value="{Binding Telemetry.PromptValue}" Ghost="{Binding Telemetry.PromptGhost}"
+                             Fill="{DynamicResource PromptBrush}"/>
+
+                    <!-- Right: GPU load -->
+                    <c:Gauge Width="232" Height="232" Margin="582,184,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                             Radius="72" Maximum="100" MinorStep="10" LabelStep="50" RedlineFrom="90"
+                             Value="{Binding Telemetry.GpuLoad}" Fill="{DynamicResource AccentBrush}"/>
+
+                    <!-- Status chip -->
+                    <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,6,0,0"
+                            Background="{DynamicResource WellBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                            BorderThickness="1" CornerRadius="14" Padding="12,4">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Ellipse Classes="dot" Classes.on="{Binding Telemetry.IsLive}"
+                                     Classes.warn="{Binding !Telemetry.IsLive}"
+                                     IsVisible="{Binding Telemetry.IsServerRunning}" VerticalAlignment="Center"/>
+                            <Ellipse Classes="dot" IsVisible="{Binding Telemetry.IsStopped}" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding Telemetry.StatusText}" FontSize="12" Foreground="{DynamicResource SoftTextBrush}"/>
                         </StackPanel>
-                    </Grid>
-                    <ListBox ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModel}">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0">
-                                        <TextBlock Text="{Binding ProfileName}"
-                                                   TextTrimming="CharacterEllipsis" FontSize="13"/>
-                                        <TextBlock Text="{Binding FileName}"
-                                                   TextTrimming="CharacterEllipsis" FontSize="10"
-                                                   FontFamily="{DynamicResource MonoFont}"
-                                                   Foreground="{DynamicResource MutedBrush}"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Border CornerRadius="4" Padding="6,1" Margin="6,0,0,0"
-                                                Background="#3A2E00" IsVisible="{Binding !IsConfigured}">
-                                            <TextBlock Text="UNCONFIGURED" FontSize="10" FontWeight="Bold"
-                                                       Foreground="{DynamicResource WarnBrush}"/>
-                                        </Border>
-                                    </StackPanel>
-                                </Grid>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                </DockPanel>
-            </Border>
+                    </Border>
 
-            <GridSplitter Grid.Column="1" Width="6" ResizeDirection="Columns" Background="Transparent"/>
-
-            <!-- Editor -->
-            <Border Grid.Column="2" Background="{DynamicResource PanelBrush}"
-                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                    CornerRadius="10" Padding="16">
-                <Grid IsEnabled="{Binding Editor, Converter={x:Static conv:ObjectConverters.IsNotNull}}">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-
-                    <!-- Editor header -->
-                    <StackPanel Grid.Row="0" Margin="0,0,0,6">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="{Binding Editor.ProfileName, FallbackValue='Select a profile'}"
-                                       FontSize="15" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource TextBrush}"/>
-                            <Border CornerRadius="4" Padding="6,1" Margin="10,0,0,0" Background="#0E2A2E"
-                                    IsVisible="{Binding Editor.IsDirty, FallbackValue=False}">
-                                <TextBlock Text="UNSAVED" FontSize="10" FontWeight="Bold"
-                                           Foreground="{DynamicResource AccentBrush}"/>
-                            </Border>
-                        </StackPanel>
-                        <TextBlock Text="{Binding Editor.FileName}"
-                                   FontFamily="{DynamicResource MonoFont}" FontSize="11"
-                                   Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0"/>
+                    <!-- Centre readout -->
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,128,0,0">
+                        <TextBlock Classes="big genval" Classes.dim="{Binding !Telemetry.IsGenerating}"
+                                   Text="{Binding Telemetry.GenText}" FontSize="96" HorizontalAlignment="Center"/>
+                        <TextBlock Classes="unit" Text="{Binding Telemetry.GenUnit}" Margin="0,-10,0,0"/>
                     </StackPanel>
 
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0">
-                        <!-- All per-model options, collapsed by default; the arrow expands them. -->
-                        <Expander IsExpanded="False" HorizontalAlignment="Stretch">
-                            <Expander.Header>
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <TextBlock Text="Model settings" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding Editor.Summary}" Classes="muted"
-                                               FontFamily="{DynamicResource MonoFont}" FontSize="11"
-                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
-                            </Expander.Header>
+                    <c:Sparkline Width="200" Height="40" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,254,0,0"
+                                 Values="{Binding Telemetry.Spark}" Maximum="{Binding Telemetry.GenMax}"
+                                 Best="{Binding Telemetry.Best}" Stroke="{DynamicResource GenBrush}"
+                                 IsVisible="{Binding Telemetry.IsServerRunning}"/>
+
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,300,0,0" Width="300">
+                        <TextBlock Classes="big" Text="{Binding Telemetry.ModelTitle}" FontSize="19"
+                                   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Classes="sub" Text="{Binding Telemetry.ModelDetail}" HorizontalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" FontSize="12.5"/>
+                    </StackPanel>
+
+                    <!-- Left readout -->
+                    <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="22,246,0,0" Width="200">
+                        <TextBlock Classes="big promptval" Classes.dim="{Binding !Telemetry.IsReadingPrompt}"
+                                   Text="{Binding Telemetry.PromptText}" FontSize="42" HorizontalAlignment="Center"/>
+                        <TextBlock Classes="unit" Text="tok/s prompt" Margin="0,-6,0,0"/>
+                    </StackPanel>
+                    <TextBlock HorizontalAlignment="Left" VerticalAlignment="Top" Margin="2,420,0,0" Width="240"
+                               TextAlignment="Center" FontSize="12.5" Foreground="{DynamicResource SoftTextBrush}"
+                               Text="{Binding Telemetry.PromptDetail}" TextTrimming="CharacterEllipsis"/>
+
+                    <!-- Right readout -->
+                    <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="598,246,0,0" Width="200">
+                        <TextBlock Classes="big" Text="{Binding Telemetry.GpuLoadText}" FontSize="42"
+                                   Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center"/>
+                        <TextBlock Classes="unit" Text="GPU load" Margin="0,-6,0,0"/>
+                    </StackPanel>
+                    <TextBlock HorizontalAlignment="Left" VerticalAlignment="Top" Margin="578,420,0,0" Width="240"
+                               TextAlignment="Center" FontSize="12.5" Foreground="{DynamicResource SoftTextBrush}"
+                               Text="{Binding Telemetry.VramText}" TextTrimming="CharacterEllipsis"/>
+
+                    <!-- Load / Stop -->
+                    <Border Classes="ring" Classes.load="{Binding !IsSelectedRunning}"
+                            Width="120" Height="120" CornerRadius="60" BorderThickness="2"
+                            HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,366,0,0">
+                        <Button Classes="ignite" Width="104" Height="104" Command="{Binding StartStopCommand}"
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
                             <StackPanel>
-
-                                <TextBlock Classes="section" Text="CORE" Margin="0,0,0,6"/>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Profile name"/>
-                                    <TextBox Text="{Binding Editor.ProfileName}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Model file"/>
-                                    <TextBlock Text="{Binding Editor.FileName}" VerticalAlignment="Center"
-                                               FontFamily="{DynamicResource MonoFont}"
-                                               Foreground="{DynamicResource MutedBrush}"
-                                               TextTrimming="CharacterEllipsis"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Alias (--alias)"/>
-                                    <TextBox Text="{Binding Editor.Alias}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Host (--host)"/>
-                                    <TextBox Text="{Binding Editor.Host}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Port (--port)"/>
-                                    <TextBox Text="{Binding Editor.Port}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="GPU layers (-ngl)"/>
-                                    <TextBox Text="{Binding Editor.GpuLayers}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Context (-c)"/>
-                                    <TextBox Text="{Binding Editor.ContextSize}"/>
-                                </DockPanel>
-                                <CheckBox Content="Flash attention (-fa 1)" IsChecked="{Binding Editor.FlashAttention}"/>
-
-                                <TextBlock Classes="section" Text="SPECULATIVE DECODING"/>
-                                <CheckBox Content="Enable speculative decoding" IsChecked="{Binding Editor.SpeculativeEnabled}"/>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Spec type (--spec-type)"/>
-                                    <TextBox Text="{Binding Editor.SpecType}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Draft n-max"/>
-                                    <TextBox Text="{Binding Editor.SpecDraftNMax}"/>
-                                </DockPanel>
-
-                                <TextBlock Classes="section" Text="KV CACHE"/>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Cache K (--cache-type-k)"/>
-                                    <TextBox Text="{Binding Editor.CacheTypeK}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Cache V (--cache-type-v)"/>
-                                    <TextBox Text="{Binding Editor.CacheTypeV}"/>
-                                </DockPanel>
-                                <CheckBox Content="Unified KV (--kv-unified)" IsChecked="{Binding Editor.KvUnified}"/>
-
-                                <TextBlock Classes="section" Text="PERFORMANCE"/>
-                                <TextBlock Classes="muted" FontSize="11" Margin="0,0,0,4"
-                                           Text="Set any value to 0 to omit the flag and use llama-server's default."/>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="CPU MoE layers (--n-cpu-moe)"/>
-                                    <TextBox Text="{Binding Editor.NCpuMoe}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Parallel (-np)"/>
-                                    <TextBox Text="{Binding Editor.Parallel}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Batch (-b)"/>
-                                    <TextBox Text="{Binding Editor.BatchSize}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="U-batch (-ub)"/>
-                                    <TextBox Text="{Binding Editor.UBatchSize}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Threads (-t)"/>
-                                    <TextBox Text="{Binding Editor.Threads}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Threads batch (-tb)"/>
-                                    <TextBox Text="{Binding Editor.ThreadsBatch}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="HTTP threads"/>
-                                    <TextBox Text="{Binding Editor.ThreadsHttp}"/>
-                                </DockPanel>
-                                <WrapPanel Margin="0,4">
-                                    <CheckBox Content="No mmap (load into RAM)" IsChecked="{Binding Editor.NoMmap}" Margin="0,0,18,0"
-                                              ToolTip.Tip="Read the whole model into memory instead of memory-mapping the file. Faster when part of the model runs on the CPU (MoE offload). Sent as --load-mode none on current llama.cpp, --no-mmap on older builds."/>
-                                    <CheckBox Content="Lock in RAM (mlock)" IsChecked="{Binding Editor.Mlock}" Margin="0,0,18,0"
-                                              ToolTip.Tip="Stop Windows from paging the model out. Avoid with models larger than about half your RAM. Sent as the matching --load-mode on current llama.cpp, --mlock on older builds."/>
-                                    <CheckBox Content="--jinja" IsChecked="{Binding Editor.Jinja}" Margin="0,0,18,0"/>
-                                    <CheckBox Content="--perf" IsChecked="{Binding Editor.Perf}"/>
-                                </WrapPanel>
-
-                                <TextBlock Classes="section" Text="RUNTIME / TEMPLATE"/>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Cache reuse (--cache-reuse)"/>
-                                    <TextBox Text="{Binding Editor.CacheReuse}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Thinking level"/>
-                                    <ComboBox ItemsSource="{Binding Editor.ThinkingLevels}"
-                                              SelectedIndex="{Binding Editor.ThinkingIndex, Mode=TwoWay}"
-                                              HorizontalAlignment="Left" MinWidth="220"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="chat-template-kwargs"/>
-                                    <TextBox Text="{Binding Editor.ChatTemplateKwargs}"/>
-                                </DockPanel>
-                                <TextBlock Classes="muted" FontSize="11" Margin="0,0,0,0" TextWrapping="Wrap"
-                                           Text="Thinking level writes this field for you. 'Model default' keeps the model's own maximum; Low/Medium reduce it; Off disables thinking (Qwen family). Edit the JSON directly for anything custom (e.g. gpt-oss reasoning_effort high)."/>
-
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="chat-template-file"/>
-                                    <Button DockPanel.Dock="Right" Content="Fix from model"
-                                            Command="{Binding FixTemplateCommand}"
-                                            Margin="6,0,0,0" Padding="8,3" FontSize="11"/>
-                                    <Button DockPanel.Dock="Right" Content="Browse…"
-                                            Click="BrowseTemplate_Click"
-                                            Margin="6,0,0,0" Padding="8,3" FontSize="11"/>
-                                    <TextBox Text="{Binding Editor.ChatTemplateFile}"/>
-                                </DockPanel>
-                                <TextBlock Classes="muted" FontSize="11" Margin="0,0,0,0"
-                                           TextWrapping="Wrap"
-                                           Text="Overrides the model's embedded template. 'Fix from model' writes a patched copy with the strict message-order guards removed, which fixes tool-calling 400s (Claude Code / opencode). Save afterward."/>
-
-                                <TextBlock Classes="section" Text="SAMPLING"/>
-                                <CheckBox Content="Emit sampling overrides (--temp, --top-p, ...)"
-                                          IsChecked="{Binding Editor.SamplingEnabled}"/>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Temperature (--temp)"/>
-                                    <TextBox Text="{Binding Editor.Temperature}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Top-p (--top-p)"/>
-                                    <TextBox Text="{Binding Editor.TopP}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Top-k (--top-k)"/>
-                                    <TextBox Text="{Binding Editor.TopK}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Min-p (--min-p)"/>
-                                    <TextBox Text="{Binding Editor.MinP}"/>
-                                </DockPanel>
-                                <DockPanel Classes="row">
-                                    <TextBlock Classes="rowlabel" Text="Presence penalty"/>
-                                    <TextBox Text="{Binding Editor.PresencePenalty}"/>
-                                </DockPanel>
-
-                                <TextBlock Classes="section" Text="EXTRA ARGUMENTS"/>
-                                <TextBox Text="{Binding Editor.ExtraArgs}" AcceptsReturn="True"
-                                         TextWrapping="Wrap" MinHeight="48" VerticalContentAlignment="Top"/>
-                                <TextBlock Classes="muted" FontSize="11" Margin="0,4,0,0"
-                                           Text="Appended verbatim, e.g. --reasoning-preserve --rope-scaling yarn"/>
-
+                                <TextBlock Classes="big" Text="{Binding StartButtonText}" FontSize="21"
+                                           HorizontalAlignment="Center"/>
+                                <TextBlock Classes="ringsub" Classes.load="{Binding !IsSelectedRunning}"
+                                           Text="{Binding StartButtonDetail}" FontSize="10.5" FontWeight="Medium"
+                                           HorizontalAlignment="Center"/>
                             </StackPanel>
-                        </Expander>
-                    </ScrollViewer>
+                        </Button>
+                    </Border>
 
-                    <!-- Editor actions -->
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-                        <Button Content="Cancel" Command="{Binding CancelCommand}" Width="90" Margin="0,0,8,0"/>
-                        <Button Content="Save" Command="{Binding SaveCommand}" Width="90" Margin="0,0,8,0"/>
-                        <Button Content="Load Model" Classes="accent" Command="{Binding LoadCommand}" Width="130"/>
-                    </StackPanel>
+                    <!-- Small gauges -->
+                    <Grid Margin="24,500,24,0" Height="76" VerticalAlignment="Top">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="14"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="14"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="14"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Classes="well" Padding="12,7,12,9"
+                                ToolTip.Tip="Share of speculative draft tokens the model accepted. llama-server reports it when each request finishes.">
+                            <StackPanel Spacing="1">
+                                <Grid>
+                                    <TextBlock Classes="sub" Text="Draft accepted"/>
+                                    <TextBlock Classes="tag last" Text="last request"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                    <TextBlock Classes="minival" Text="{Binding Telemetry.DraftText}"/>
+                                    <TextBlock Classes="sub" Text="%" VerticalAlignment="Bottom" Margin="0,0,0,5"/>
+                                </StackPanel>
+                                <c:SegmentBar Height="5" Lit="{Binding Telemetry.DraftLit}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="2" Classes="well" Padding="12,7,12,9"
+                                ToolTip.Tip="Tokens in the server's context right now (prompt plus generated), out of the profile's context size.">
+                            <StackPanel Spacing="1">
+                                <Grid>
+                                    <TextBlock Classes="sub" Text="Context filled"/>
+                                    <TextBlock Classes="tag" Text="live"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                    <TextBlock Classes="minival" Text="{Binding Telemetry.ContextText}"/>
+                                    <TextBlock Classes="sub" Text="{Binding Telemetry.ContextOfText}" VerticalAlignment="Bottom" Margin="0,0,0,5"/>
+                                </StackPanel>
+                                <c:SegmentBar Height="5" Lit="{Binding Telemetry.ContextLit}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="4" Classes="well" Padding="12,7,12,9">
+                            <StackPanel Spacing="1">
+                                <Grid>
+                                    <TextBlock Classes="sub" Text="GPU temp"/>
+                                    <TextBlock Classes="tag" Text="live"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                    <TextBlock Classes="minival" Text="{Binding Telemetry.TempText}"/>
+                                    <TextBlock Classes="sub" Text="°C" VerticalAlignment="Bottom" Margin="0,0,0,5"/>
+                                </StackPanel>
+                                <c:SegmentBar Height="5" Lit="{Binding Telemetry.TempLit}" RedZone="2"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="6" Classes="well" Padding="12,7,12,9">
+                            <StackPanel Spacing="1">
+                                <Grid>
+                                    <TextBlock Classes="sub" Text="Board power"/>
+                                    <TextBlock Classes="tag" Text="live"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="2">
+                                    <TextBlock Classes="minival" Text="{Binding Telemetry.PowerText}"/>
+                                    <TextBlock Classes="sub" Text="W" VerticalAlignment="Bottom" Margin="0,0,0,5"/>
+                                </StackPanel>
+                                <c:SegmentBar Height="5" Lit="{Binding Telemetry.PowerLit}" RedZone="1"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
                 </Grid>
-            </Border>
+            </Viewbox>
+
+            <!-- Quick tune -->
+            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="10,16,20,8" Spacing="12"
+                            IsEnabled="{Binding Editor, Converter={x:Static conv:ObjectConverters.IsNotNull}}">
+                    <StackPanel>
+                        <TextBlock Classes="h" Text="Quick tune"/>
+                        <TextBlock Classes="sub" Text="Edits the selected profile. Load saves them."/>
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                        <Grid>
+                            <TextBlock Classes="sub" Text="Context"/>
+                            <TextBlock Text="{Binding Editor.ContextLabel}" FontWeight="SemiBold" FontSize="12.5" HorizontalAlignment="Right"/>
+                        </Grid>
+                        <ListBox Classes="seg" SelectedIndex="{Binding Editor.ContextPresetIndex, Mode=TwoWay, FallbackValue=-1}">
+                            <ListBoxItem Content="32K"/>
+                            <ListBoxItem Content="64K"/>
+                            <ListBoxItem Content="128K"/>
+                            <ListBoxItem Content="256K"/>
+                        </ListBox>
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                        <Grid>
+                            <TextBlock Classes="sub" Text="KV cache type"/>
+                            <TextBlock Text="{Binding Editor.KvLabel}" FontWeight="SemiBold" FontSize="12.5" HorizontalAlignment="Right"/>
+                        </Grid>
+                        <ListBox Classes="seg" SelectedIndex="{Binding Editor.KvTypeIndex, Mode=TwoWay, FallbackValue=-1}">
+                            <ListBoxItem Content="q4_0"/>
+                            <ListBoxItem Content="q8_0"/>
+                            <ListBoxItem Content="f16"/>
+                        </ListBox>
+                    </StackPanel>
+
+                    <StackPanel Spacing="2">
+                        <Grid>
+                            <TextBlock Classes="sub" Text="GPU layers"/>
+                            <TextBlock Text="{Binding Editor.GpuLayersText}" FontWeight="SemiBold" FontSize="12.5" HorizontalAlignment="Right"/>
+                        </Grid>
+                        <Slider Minimum="0" Maximum="99" TickFrequency="1" IsSnapToTickEnabled="True"
+                                Value="{Binding Editor.GpuLayersValue, Mode=TwoWay, FallbackValue=0}"/>
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                        <Grid>
+                            <TextBlock Classes="sub" Text="Thinking"/>
+                            <TextBlock Text="{Binding Editor.ThinkingLabel}" FontWeight="SemiBold" FontSize="12.5" HorizontalAlignment="Right"/>
+                        </Grid>
+                        <ListBox Classes="seg" SelectedIndex="{Binding Editor.QuickThinkingIndex, Mode=TwoWay, FallbackValue=-1}">
+                            <ListBoxItem Content="Off"/>
+                            <ListBoxItem Content="Low"/>
+                            <ListBoxItem Content="Med"/>
+                            <ListBoxItem Content="Default"/>
+                        </ListBox>
+                    </StackPanel>
+
+                    <StackPanel Spacing="6">
+                        <Grid>
+                            <TextBlock Classes="sub" Text="Speculative decoding"/>
+                            <TextBlock Text="{Binding Editor.SpeculativeLabel}" FontWeight="SemiBold" FontSize="12.5" HorizontalAlignment="Right"/>
+                        </Grid>
+                        <ListBox Classes="seg" SelectedIndex="{Binding Editor.SpeculativeIndex, Mode=TwoWay, FallbackValue=-1}">
+                            <ListBoxItem Content="Off"/>
+                            <ListBoxItem Content="On"/>
+                        </ListBox>
+                    </StackPanel>
+
+                    <Border IsVisible="{Binding Editor.IsDirty, FallbackValue=False}" Background="#2C2A24"
+                            BorderBrush="#5A4A22" BorderThickness="1" CornerRadius="8" Padding="10,6">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+                                <Button Classes="small" Content="Undo" Command="{Binding CancelCommand}"/>
+                                <Button Classes="small" Content="Save" Command="{Binding SaveCommand}"/>
+                            </StackPanel>
+                            <TextBlock Text="Unsaved changes" Foreground="{DynamicResource WarnBrush}"
+                                       FontSize="12.5" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+
+                    <Button Classes="outline" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            Content="Open full tune sheet" Command="{Binding OpenTuneSheetCommand}"/>
+                </StackPanel>
+            </ScrollViewer>
         </Grid>
 
-        <!-- ================= Log splitter ================= -->
-        <GridSplitter Grid.Row="3" Height="6" ResizeDirection="Rows"
-                      HorizontalAlignment="Stretch" Background="Transparent" Margin="0,6"/>
+        <!-- ================= Garage ================= -->
+        <DockPanel Grid.Row="2" Margin="20,2,20,0">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                <TextBox DockPanel.Dock="Right" Width="260" Text="{Binding GarageSearch}" Watermark="Search models"/>
+                <StackPanel Orientation="Horizontal" Spacing="14">
+                    <TextBlock Classes="h" Text="Garage" VerticalAlignment="Center"/>
+                    <ListBox Classes="tabs" SelectedIndex="{Binding GarageFilterIndex, Mode=TwoWay}" VerticalAlignment="Center">
+                        <ListBoxItem Content="{Binding GarageAllLabel}"/>
+                        <ListBoxItem Content="{Binding GarageFitsLabel}"/>
+                        <ListBoxItem Content="{Binding GarageSetupLabel}"/>
+                    </ListBox>
+                </StackPanel>
+            </DockPanel>
 
-        <!-- ================= Log ================= -->
-        <Border Grid.Row="4" Background="{DynamicResource PanelBrush}"
-                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                CornerRadius="10" Padding="12">
+            <ListBox Classes="garage" ItemsSource="{Binding GarageModels}"
+                     SelectedItem="{Binding GarageSelection, Mode=TwoWay}" Height="166">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Border Classes="tile" Classes.new="{Binding NeedsSetup}" ToolTip.Tip="{Binding FileName}">
+                            <DockPanel>
+                                <Grid DockPanel.Dock="Top">
+                                    <TextBlock Classes="sub" Text="{Binding Family}" FontSize="11.5"/>
+                                    <Ellipse Classes="dot on" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                             IsVisible="{Binding IsRunning}" ToolTip.Tip="Running"/>
+                                </Grid>
+                                <TextBlock DockPanel.Dock="Top" Classes="big" Text="{Binding ProfileName}" FontSize="17.5"
+                                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                           Height="42" Margin="0,2,0,0"/>
+                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="5" Margin="0,4,0,0">
+                                    <Border Classes="chip" IsVisible="{Binding Quant, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}">
+                                        <TextBlock Text="{Binding Quant}"/>
+                                    </Border>
+                                    <Border Classes="chip" IsVisible="{Binding IsConfigured}">
+                                        <TextBlock Text="{Binding ContextLabel}"/>
+                                    </Border>
+                                    <Border Classes="chip" IsVisible="{Binding HasExtraChip}">
+                                        <TextBlock Text="{Binding ExtraChip}"/>
+                                    </Border>
+                                    <Border Classes="chip" IsVisible="{Binding NeedsSetup}">
+                                        <TextBlock Text="{Binding FileSizeText}"/>
+                                    </Border>
+                                </StackPanel>
+
+                                <StackPanel DockPanel.Dock="Bottom" Spacing="5" IsVisible="{Binding IsConfigured}"
+                                            ToolTip.Tip="{Binding FitTooltip}">
+                                    <c:FitBar Height="5" Weights="{Binding FitWeightsGb}" Cache="{Binding FitCacheGb}"
+                                              Capacity="{Binding CapacityGb}"/>
+                                    <Grid>
+                                        <TextBlock Classes="fit" Classes.tight="{Binding IsTight}" Classes.over="{Binding IsOver}"
+                                                   Text="{Binding FitLabel}"/>
+                                        <TextBlock Classes="fit" Classes.tight="{Binding IsTight}" Classes.over="{Binding IsOver}"
+                                                   Text="{Binding FitText}" HorizontalAlignment="Right"
+                                                   Foreground="{DynamicResource TextBrush}"/>
+                                    </Grid>
+                                </StackPanel>
+                                <TextBlock DockPanel.Dock="Bottom" IsVisible="{Binding NeedsSetup}" Text="Set up this model"
+                                           Foreground="{DynamicResource WarnBrush}" FontWeight="SemiBold" FontSize="12.5"/>
+                                <Panel/>
+                            </DockPanel>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <!-- ================= Server output ================= -->
+        <Border Grid.Row="3" Background="{DynamicResource TopBarBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0">
             <DockPanel>
-                <Grid DockPanel.Dock="Top" Margin="0,0,0,8">
-                    <TextBlock Classes="section" Text="SERVER OUTPUT" Margin="0"/>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                        <TextBlock Text="{Binding ServerStatus}" Foreground="{DynamicResource AccentBrush}"
-                                   FontFamily="{DynamicResource MonoFont}" FontSize="12"
-                                   VerticalAlignment="Center" Margin="0,0,12,0"/>
-                        <Button Name="CopyLogButton" Content="Copy" Click="CopyLog_Click"
-                                Padding="10,4" Margin="0,0,8,0"
+                <Grid DockPanel.Dock="Bottom" Height="46" Margin="14,0,20,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" Command="{Binding ToggleLogCommand}" Background="Transparent"
+                            BorderThickness="0" Padding="6,4" ToolTip.Tip="Show or hide the full server output">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="Server output" FontWeight="SemiBold" FontSize="13"/>
+                            <Path Classes="chev" Classes.open="{Binding IsLogExpanded}" Data="M0,6 L5,1 L10,6"
+                                  Stroke="{DynamicResource TextBrush}" StrokeThickness="1.8"
+                                  VerticalAlignment="Center" Width="10" Height="7"/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Grid.Column="1" Classes="mono" Text="{Binding LastLogLine}" FontSize="12"
+                               Foreground="#9FB0C9" VerticalAlignment="Center" Margin="14,0"
+                               TextTrimming="CharacterEllipsis" IsVisible="{Binding !IsLogExpanded}"/>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Name="CopyLogButton" Classes="small" Content="Copy log" Click="CopyLog_Click"
                                 ToolTip.Tip="Copy all server output to the clipboard."/>
-                        <Button Content="Clear" Command="{Binding ClearLogCommand}" Padding="10,4"/>
+                        <Button Classes="small" Content="Clear" Command="{Binding ClearLogCommand}"/>
                     </StackPanel>
                 </Grid>
-                <ScrollViewer Name="LogScroller"
+
+                <ScrollViewer Name="LogScroller" Height="240" IsVisible="{Binding IsLogExpanded}" Margin="20,12,20,0"
                               HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                              Background="{DynamicResource BgBrush}">
-                    <SelectableTextBlock Text="{Binding LogText}" Padding="8"
-                                         FontFamily="{DynamicResource MonoFont}" FontSize="12"
-                                         Foreground="{DynamicResource TextBrush}" TextWrapping="NoWrap"/>
+                              Background="{DynamicResource WellBrush}">
+                    <SelectableTextBlock Classes="mono" Text="{Binding LogText}" Padding="10,8" FontSize="12"
+                                         Foreground="{DynamicResource SoftTextBrush}" TextWrapping="NoWrap"/>
                 </ScrollViewer>
             </DockPanel>
         </Border>
+
+        <!-- ================= Tune sheet (slides over the right side) ================= -->
+        <Grid Grid.Row="1" Grid.RowSpan="3" IsVisible="{Binding IsTuneSheetOpen}">
+            <Border Background="#8C0A0E16" PointerPressed="Scrim_PointerPressed"/>
+            <Border HorizontalAlignment="Right" Width="620" Background="#1D2638"
+                    BorderBrush="#3A4A66" BorderThickness="1,0,0,0" BoxShadow="-20 0 40 0 #66000000"
+                    Padding="22,16,22,14">
+                <DockPanel>
+                    <!-- Header -->
+                    <Grid DockPanel.Dock="Top">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Classes="sub" Text="Tune sheet"/>
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" IsVisible="{Binding Editor.IsDirty, FallbackValue=False}"
+                                        Background="{DynamicResource WarnBrush}" CornerRadius="4" Padding="7,1"
+                                        VerticalAlignment="Center" Margin="8,0,0,0">
+                                    <TextBlock Text="Unsaved" FontSize="11" FontWeight="SemiBold" Foreground="#1A2232"/>
+                                </Border>
+                                <TextBox Text="{Binding Editor.ProfileName}" FontFamily="{StaticResource CondFont}"
+                                         FontWeight="SemiBold" FontSize="22" Padding="8,2" ToolTip.Tip="Profile name"/>
+                            </DockPanel>
+                            <TextBlock Classes="mono faint" Text="{Binding Editor.FileName}" FontSize="11.5"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top" Margin="12,16,0,0">
+                            <Button Classes="small" Content="Duplicate" Command="{Binding DuplicateCommand}"/>
+                            <Button Classes="small danger" Content="Delete" Command="{Binding DeleteProfileCommand}"/>
+                            <Button Classes="small" Content="Close" Command="{Binding CloseTuneSheetCommand}"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Memory estimate -->
+                    <Border DockPanel.Dock="Top" Classes="fitbanner" Classes.tight="{Binding EditorFitTight}"
+                            Classes.over="{Binding EditorFitOver}" BorderThickness="1" CornerRadius="9"
+                            Padding="12,8" Margin="0,12,0,0">
+                        <StackPanel Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock Text="{Binding EditorFitText}" FontWeight="SemiBold" FontSize="13"/>
+                                <TextBlock Text="{Binding EditorFitDetail}" FontSize="12" Foreground="{DynamicResource SoftTextBrush}"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <c:FitBar Height="6" Weights="{Binding EditorFitWeights}" Cache="{Binding EditorFitCache}"
+                                      Capacity="{Binding EditorFitCapacity}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Actions -->
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right"
+                                Spacing="8" Margin="0,12,0,0">
+                        <Button Content="Cancel" Command="{Binding CancelCommand}"/>
+                        <Button Classes="outline" Content="Save" Command="{Binding SaveCommand}"/>
+                        <Button Classes="primary" Content="Save and load" Command="{Binding SaveAndLoadCommand}"/>
+                    </StackPanel>
+
+                    <!-- Command preview -->
+                    <Border DockPanel.Dock="Bottom" Classes="well" Padding="12,6,6,6" Margin="0,8,0,0">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Classes="small" Content="Copy command"
+                                    Name="CopyCommandButton" Click="CopyCommand_Click"/>
+                            <TextBlock Classes="mono" Text="{Binding CommandPreview}" FontSize="11"
+                                       Foreground="#9FB0C9" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding CommandPreview}"/>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Sections -->
+                    <ScrollViewer Margin="0,12,0,0" VerticalScrollBarVisibility="Auto" Padding="0,0,10,0">
+                        <StackPanel>
+
+                            <Expander IsExpanded="True">
+                                <Expander.Header>
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <TextBlock Classes="h" FontSize="16" Text="Core"/>
+                                        <TextBlock Classes="sub" Text="{Binding Editor.CoreSummary}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" MaxWidth="400"/>
+                                    </StackPanel>
+                                </Expander.Header>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <StackPanel Classes="fld" Grid.Row="0" Grid.Column="0">
+                                        <Grid><TextBlock Classes="lbl" Text="Alias"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--alias"/></Grid>
+                                        <TextBox Text="{Binding Editor.Alias}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="0" Grid.Column="2">
+                                        <Grid><TextBlock Classes="lbl" Text="Host"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--host"/></Grid>
+                                        <TextBox Text="{Binding Editor.Host}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="0" Grid.Column="4">
+                                        <Grid><TextBlock Classes="lbl" Text="Port"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--port"/></Grid>
+                                        <TextBox Text="{Binding Editor.Port}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="1" Grid.Column="0">
+                                        <Grid><TextBlock Classes="lbl" Text="Context"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-c"/></Grid>
+                                        <TextBox Text="{Binding Editor.ContextSize}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="1" Grid.Column="2">
+                                        <Grid><TextBlock Classes="lbl" Text="GPU layers"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-ngl"/></Grid>
+                                        <TextBox Text="{Binding Editor.GpuLayers}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="1" Grid.Column="4">
+                                        <Grid><TextBlock Classes="lbl" Text="Flash attention"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-fa on"/></Grid>
+                                        <ToggleSwitch IsChecked="{Binding Editor.FlashAttention}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Expander>
+
+                            <Expander IsExpanded="True">
+                                <Expander.Header>
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <TextBlock Classes="h" FontSize="16" Text="KV cache"/>
+                                        <TextBlock Classes="sub" Text="{Binding Editor.KvSummary}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" MaxWidth="400"/>
+                                    </StackPanel>
+                                </Expander.Header>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <StackPanel Classes="fld" Grid.Row="0" Grid.Column="0">
+                                        <Grid><TextBlock Classes="lbl" Text="Keys"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-ctk"/></Grid>
+                                        <TextBox Text="{Binding Editor.CacheTypeK}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="0" Grid.Column="2">
+                                        <Grid><TextBlock Classes="lbl" Text="Values"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-ctv"/></Grid>
+                                        <TextBox Text="{Binding Editor.CacheTypeV}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="0" Grid.Column="4">
+                                        <Grid><TextBlock Classes="lbl" Text="Parallel slots"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-np"/></Grid>
+                                        <TextBox Text="{Binding Editor.Parallel}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="1" Grid.Column="0">
+                                        <Grid><TextBlock Classes="lbl" Text="Cache reuse"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--cache-reuse"/></Grid>
+                                        <TextBox Text="{Binding Editor.CacheReuse}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="1" Grid.Column="2">
+                                        <Grid><TextBlock Classes="lbl" Text="Unified KV"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--kv-unified"/></Grid>
+                                        <ToggleSwitch IsChecked="{Binding Editor.KvUnified}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Expander>
+
+                            <Expander IsExpanded="True">
+                                <Expander.Header>
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <TextBlock Classes="h" FontSize="16" Text="Speculative decoding"/>
+                                        <TextBlock Classes="sub" Text="{Binding Editor.SpeculativeSummary}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" MaxWidth="320"/>
+                                    </StackPanel>
+                                </Expander.Header>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Classes="fld" Grid.Column="0">
+                                        <Grid><TextBlock Classes="lbl" Text="Enabled"/></Grid>
+                                        <ToggleSwitch IsChecked="{Binding Editor.SpeculativeEnabled}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Column="2">
+                                        <Grid><TextBlock Classes="lbl" Text="Type"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--spec-type"/></Grid>
+                                        <TextBox Text="{Binding Editor.SpecType}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Column="4">
+                                        <Grid><TextBlock Classes="lbl" Text="Draft max"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="n-max"/></Grid>
+                                        <TextBox Text="{Binding Editor.SpecDraftNMax}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Expander>
+
+                            <Expander>
+                                <Expander.Header>
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <TextBlock Classes="h" FontSize="16" Text="Sampling"/>
+                                        <TextBlock Classes="sub" Text="{Binding Editor.SamplingSummary}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" MaxWidth="400"/>
+                                    </StackPanel>
+                                </Expander.Header>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <StackPanel Classes="fld" Grid.Row="0" Grid.Column="0">
+                                        <Grid><TextBlock Classes="lbl" Text="Send sampling flags"/></Grid>
+                                        <ToggleSwitch IsChecked="{Binding Editor.SamplingEnabled}"
+                                                      ToolTip.Tip="Off leaves sampling to the model's own defaults (no --temp, --top-p ... flags)."/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="0" Grid.Column="2">
+                                        <Grid><TextBlock Classes="lbl" Text="Temperature"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--temp"/></Grid>
+                                        <TextBox Text="{Binding Editor.Temperature}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="0" Grid.Column="4">
+                                        <Grid><TextBlock Classes="lbl" Text="Top-p"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--top-p"/></Grid>
+                                        <TextBox Text="{Binding Editor.TopP}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="1" Grid.Column="0">
+                                        <Grid><TextBlock Classes="lbl" Text="Top-k"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--top-k"/></Grid>
+                                        <TextBox Text="{Binding Editor.TopK}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="1" Grid.Column="2">
+                                        <Grid><TextBlock Classes="lbl" Text="Min-p"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--min-p"/></Grid>
+                                        <TextBox Text="{Binding Editor.MinP}"/>
+                                    </StackPanel>
+                                    <StackPanel Classes="fld" Grid.Row="1" Grid.Column="4">
+                                        <Grid><TextBlock Classes="lbl" Text="Presence penalty"/></Grid>
+                                        <TextBox Text="{Binding Editor.PresencePenalty}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Expander>
+
+                            <Expander>
+                                <Expander.Header>
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <TextBlock Classes="h" FontSize="16" Text="Performance"/>
+                                        <TextBlock Classes="sub" Text="{Binding Editor.PerformanceSummary}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" MaxWidth="400"/>
+                                    </StackPanel>
+                                </Expander.Header>
+                                <StackPanel>
+                                    <TextBlock Classes="sub" Margin="0,0,0,8"
+                                               Text="Set any value to 0 to leave the flag out and use llama-server's default."/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="14"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="14"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <StackPanel Classes="fld" Grid.Row="0" Grid.Column="0">
+                                            <Grid><TextBlock Classes="lbl" Text="MoE layers on CPU"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--n-cpu-moe"/></Grid>
+                                            <TextBox Text="{Binding Editor.NCpuMoe}"/>
+                                        </StackPanel>
+                                        <StackPanel Classes="fld" Grid.Row="0" Grid.Column="2">
+                                            <Grid><TextBlock Classes="lbl" Text="Batch"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-b"/></Grid>
+                                            <TextBox Text="{Binding Editor.BatchSize}"/>
+                                        </StackPanel>
+                                        <StackPanel Classes="fld" Grid.Row="0" Grid.Column="4">
+                                            <Grid><TextBlock Classes="lbl" Text="U-batch"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-ub"/></Grid>
+                                            <TextBox Text="{Binding Editor.UBatchSize}"/>
+                                        </StackPanel>
+                                        <StackPanel Classes="fld" Grid.Row="1" Grid.Column="0">
+                                            <Grid><TextBlock Classes="lbl" Text="Threads"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-t"/></Grid>
+                                            <TextBox Text="{Binding Editor.Threads}"/>
+                                        </StackPanel>
+                                        <StackPanel Classes="fld" Grid.Row="1" Grid.Column="2">
+                                            <Grid><TextBlock Classes="lbl" Text="Batch threads"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-tb"/></Grid>
+                                            <TextBox Text="{Binding Editor.ThreadsBatch}"/>
+                                        </StackPanel>
+                                        <StackPanel Classes="fld" Grid.Row="1" Grid.Column="4">
+                                            <Grid><TextBlock Classes="lbl" Text="HTTP threads"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--threads-http"/></Grid>
+                                            <TextBox Text="{Binding Editor.ThreadsHttp}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Expander>
+
+                            <Expander>
+                                <Expander.Header>
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <TextBlock Classes="h" FontSize="16" Text="Runtime and template"/>
+                                        <TextBlock Classes="sub" Text="{Binding Editor.RuntimeSummary}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" MaxWidth="330"/>
+                                    </StackPanel>
+                                </Expander.Header>
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="14"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="14"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="14"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Classes="fld" Grid.Column="0"
+                                                    ToolTip.Tip="Read the whole model into memory instead of memory-mapping the file. Faster when part of the model runs on the CPU (MoE offload). Sent as --load-mode none on current llama.cpp, --no-mmap on older builds.">
+                                            <Grid><TextBlock Classes="lbl" Text="No mmap"/></Grid>
+                                            <ToggleSwitch IsChecked="{Binding Editor.NoMmap}"/>
+                                        </StackPanel>
+                                        <StackPanel Classes="fld" Grid.Column="2"
+                                                    ToolTip.Tip="Stop the OS from paging the model out. Avoid with models larger than about half your RAM. Sent as the matching --load-mode on current llama.cpp, --mlock on older builds.">
+                                            <Grid><TextBlock Classes="lbl" Text="Lock in RAM"/></Grid>
+                                            <ToggleSwitch IsChecked="{Binding Editor.Mlock}"/>
+                                        </StackPanel>
+                                        <StackPanel Classes="fld" Grid.Column="4">
+                                            <Grid><TextBlock Classes="lbl" Text="Jinja"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--jinja"/></Grid>
+                                            <ToggleSwitch IsChecked="{Binding Editor.Jinja}"/>
+                                        </StackPanel>
+                                        <StackPanel Classes="fld" Grid.Column="6">
+                                            <Grid><TextBlock Classes="lbl" Text="Perf"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--perf"/></Grid>
+                                            <ToggleSwitch IsChecked="{Binding Editor.Perf}"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <StackPanel Classes="fld">
+                                        <Grid><TextBlock Classes="lbl" Text="Thinking level"/></Grid>
+                                        <ComboBox ItemsSource="{Binding Editor.ThinkingLevels}"
+                                                  SelectedIndex="{Binding Editor.ThinkingIndex, Mode=TwoWay}"
+                                                  HorizontalAlignment="Left" MinWidth="240"/>
+                                    </StackPanel>
+
+                                    <StackPanel Classes="fld">
+                                        <Grid><TextBlock Classes="lbl" Text="Chat template options"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--chat-template-kwargs"/></Grid>
+                                        <TextBox Classes="mono" Text="{Binding Editor.ChatTemplateKwargs}"/>
+                                        <TextBlock Classes="sub" TextWrapping="Wrap" FontSize="11.5"
+                                                   Text="Thinking level writes this for you. Model default keeps the model's own maximum; Low and Medium reduce it; Off disables thinking (Qwen family). Edit the JSON for anything else, such as gpt-oss reasoning_effort high."/>
+                                    </StackPanel>
+
+                                    <StackPanel Classes="fld">
+                                        <Grid><TextBlock Classes="lbl" Text="Chat template file"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="--chat-template-file"/></Grid>
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Classes="small" Content="Fix from model"
+                                                    Command="{Binding FixTemplateCommand}" Margin="6,0,0,0"/>
+                                            <Button DockPanel.Dock="Right" Classes="small" Content="Browse"
+                                                    Click="BrowseTemplate_Click" Margin="6,0,0,0"/>
+                                            <TextBox Classes="mono" Text="{Binding Editor.ChatTemplateFile}"/>
+                                        </DockPanel>
+                                        <TextBlock Classes="sub" TextWrapping="Wrap" FontSize="11.5"
+                                                   Text="Overrides the model's built-in template. Fix from model writes a copy with the strict message-order checks removed, which stops tool-calling 400 errors in Claude Code and OpenCode. Save afterwards."/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Expander>
+
+                            <Expander>
+                                <Expander.Header>
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <TextBlock Classes="h" FontSize="16" Text="Extra arguments"/>
+                                        <TextBlock Classes="sub mono" Text="{Binding Editor.ExtraArgsSummary}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" MaxWidth="360"/>
+                                    </StackPanel>
+                                </Expander.Header>
+                                <StackPanel Classes="fld">
+                                    <TextBox Classes="mono" Text="{Binding Editor.ExtraArgs}" AcceptsReturn="True"
+                                             TextWrapping="Wrap" MinHeight="54" VerticalContentAlignment="Top"/>
+                                    <TextBlock Classes="sub" FontSize="11.5"
+                                               Text="Added to the end of the command as typed, for example --reasoning-preserve --rope-scaling yarn"/>
+                                </StackPanel>
+                            </Expander>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

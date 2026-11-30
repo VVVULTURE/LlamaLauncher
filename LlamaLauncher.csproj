@@ -32,6 +32,9 @@
 
   <ItemGroup>
     <AvaloniaResource Include="app.ico" />
+    <!-- Bundled fonts (SIL Open Font License 1.1; licences in Assets/Fonts). -->
+    <AvaloniaResource Include="Assets\Fonts\*.ttf" />
+    <None Include="Assets\Fonts\OFL-*.txt" CopyToOutputDirectory="PreserveNewest" Link="licenses\%(Filename)%(Extension)" />
     <!-- Seed the config next to the exe. PreserveNewest keeps in-app edits across rebuilds. -->
     <None Update="llama-models.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

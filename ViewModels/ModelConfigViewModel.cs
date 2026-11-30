@@ -1,3 +1,5 @@
+using System;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using LlamaLauncher.Models;
 using LlamaLauncher.Mvvm;
@@ -170,6 +172,138 @@ public sealed class ModelConfigViewModel : ObservableObject
         }
     }
 
+    // ---- Quick tune helpers -------------------------------------------------
+    // The main window's Quick tune panel edits these; they write the real fields above.
+
+    private static readonly int[] ContextPresets = { 32768, 65536, 131072, 262144 };
+    private static readonly string[] KvTypes = { "q4_0", "q8_0", "f16" };
+
+    /// <summary>0..3 for 32K/64K/128K/256K, or -1 for any other context size.</summary>
+    public int ContextPresetIndex
+    {
+        get => Array.IndexOf(ContextPresets, _contextSize);
+        set
+        {
+            if (value >= 0 && value < ContextPresets.Length) ContextSize = ContextPresets[value];
+        }
+    }
+
+    /// <summary>0..2 for q4_0/q8_0/f16 when keys and values match, otherwise -1. Setting it sets both.</summary>
+    public int KvTypeIndex
+    {
+        get
+        {
+            if (!string.Equals(_cacheTypeK, _cacheTypeV, StringComparison.OrdinalIgnoreCase)) return -1;
+            return Array.FindIndex(KvTypes, t => string.Equals(t, _cacheTypeK, StringComparison.OrdinalIgnoreCase));
+        }
+        set
+        {
+            if (value < 0 || value >= KvTypes.Length) return;
+            CacheTypeK = KvTypes[value];
+            CacheTypeV = KvTypes[value];
+        }
+    }
+
+    /// <summary>The GPU-layers slider (0..99). Values above 99 show as 99 and are left alone.</summary>
+    public double GpuLayersValue
+    {
+        get => Math.Min(_gpuLayers, 99);
+        set
+        {
+            var v = (int)Math.Round(value);
+            if (v != Math.Min(_gpuLayers, 99)) GpuLayers = v;
+        }
+    }
+
+    private int _layerCount;
+    /// <summary>Layers in the model file (from its GGUF header), 0 when unknown. Not saved.</summary>
+    public int LayerCount
+    {
+        get => _layerCount;
+        set
+        {
+            if (SetProperty(ref _layerCount, value)) OnPropertyChanged(nameof(GpuLayersText));
+        }
+    }
+
+    public string GpuLayersText
+    {
+        get
+        {
+            if (_layerCount > 0 && _gpuLayers >= _layerCount + 1) return $"{_gpuLayers} (all)";
+            if (_layerCount > 0) return $"{_gpuLayers} of {_layerCount + 1}";
+            return _gpuLayers >= 99 ? $"{_gpuLayers} (all)" : _gpuLayers.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>Quick tune thinking segments in display order: Off, Low, Medium, Model default.</summary>
+    public int QuickThinkingIndex
+    {
+        get => ThinkingIndex switch { 1 => 0, 2 => 1, 3 => 2, 0 => 3, _ => -1 };
+        set
+        {
+            var mapped = value switch { 0 => 1, 1 => 2, 2 => 3, 3 => 0, _ => -1 };
+            if (mapped >= 0 && mapped != ThinkingIndex) ThinkingIndex = mapped;
+        }
+    }
+
+    /// <summary>Quick tune speculative segments: 0 = Off, 1 = On.</summary>
+    public int SpeculativeIndex
+    {
+        get => _speculativeEnabled ? 1 : 0;
+        set
+        {
+            if (value is 0 or 1) SpeculativeEnabled = value == 1;
+        }
+    }
+
+    public string ContextLabel => Services.ModelNaming.ContextLabel(_contextSize);
+
+    public string KvLabel => string.Equals(_cacheTypeK, _cacheTypeV, StringComparison.OrdinalIgnoreCase)
+        ? _cacheTypeK
+        : $"{_cacheTypeK} / {_cacheTypeV}";
+
+    public string ThinkingLabel => ThinkingIndex >= 0 ? ThinkingLevels[ThinkingIndex] : "Custom";
+
+    public string SpeculativeLabel => _speculativeEnabled && !string.IsNullOrWhiteSpace(_specType)
+        ? $"{_specType}, n {_specDraftNMax}"
+        : "Off";
+
+    // One-line summaries for the tune sheet's section headers.
+    public string CoreSummary => $"{(string.IsNullOrWhiteSpace(_alias) ? "no alias" : _alias)}, {_host}:{_port}, context {ContextLabel}, {_gpuLayers} GPU layers";
+    public string KvSummary => $"{KvLabel}, {_parallel} slot{(_parallel == 1 ? string.Empty : "s")}{(_kvUnified ? ", unified" : string.Empty)}";
+    public string SpeculativeSummary => SpeculativeLabel;
+    public string SamplingSummary => _samplingEnabled
+        ? string.Create(CultureInfo.InvariantCulture, $"temp {_temperature}, top-p {_topP}, top-k {_topK}, min-p {_minP}")
+        : "Off, the model's own defaults";
+    public string PerformanceSummary => string.Create(CultureInfo.InvariantCulture,
+        $"batch {Or(_batchSize)}, u-batch {Or(_uBatchSize)}, threads {Or(_threads)} / {Or(_threadsBatch)} / {Or(_threadsHttp)}{(_nCpuMoe > 0 ? $", {_nCpuMoe} MoE layers on CPU" : string.Empty)}");
+    public string RuntimeSummary
+    {
+        get
+        {
+            var parts = new System.Collections.Generic.List<string>();
+            if (_jinja) parts.Add("jinja");
+            if (_noMmap) parts.Add("no-mmap");
+            if (_mlock) parts.Add("mlock");
+            if (_perf) parts.Add("perf");
+            parts.Add("thinking " + ThinkingLabel.ToLowerInvariant());
+            if (!string.IsNullOrWhiteSpace(_chatTemplateFile)) parts.Add("custom template");
+            return string.Join(", ", parts);
+        }
+    }
+    public string ExtraArgsSummary => string.IsNullOrWhiteSpace(_extraArgs) ? "None" : _extraArgs.Trim();
+
+    private static string Or(int v) => v > 0 ? v.ToString(CultureInfo.InvariantCulture) : "default";
+
+    private static readonly string[] DerivedNames =
+    {
+        nameof(ContextPresetIndex), nameof(KvTypeIndex), nameof(QuickThinkingIndex), nameof(SpeculativeIndex), nameof(GpuLayersValue), nameof(GpuLayersText),
+        nameof(ContextLabel), nameof(KvLabel), nameof(ThinkingLabel), nameof(SpeculativeLabel),
+        nameof(CoreSummary), nameof(KvSummary), nameof(SpeculativeSummary), nameof(SamplingSummary),
+        nameof(PerformanceSummary), nameof(RuntimeSummary), nameof(ExtraArgsSummary)
+    };
+
     // ---- Load / commit -----------------------------------------------------
     public void LoadFrom(ModelConfig c)
     {
@@ -268,6 +402,7 @@ public sealed class ModelConfigViewModel : ObservableObject
             if (name is nameof(Alias) or nameof(ContextSize) or nameof(GpuLayers)
                 or nameof(Host) or nameof(Port))
                 OnPropertyChanged(nameof(Summary));
+            foreach (var derived in DerivedNames) OnPropertyChanged(derived);
         }
     }
 }

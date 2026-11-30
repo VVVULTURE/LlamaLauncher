@@ -160,7 +160,11 @@ public sealed class LlamaServerLauncher
         var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
         process.OutputDataReceived += (_, e) => { if (e.Data is not null) OutputReceived?.Invoke(e.Data); };
         process.ErrorDataReceived += (_, e) => { if (e.Data is not null) OutputReceived?.Invoke(e.Data); };
-        process.Exited += (_, _) => Exited?.Invoke(TryGetExitCode(process));
+        // Only report exits we didn't cause: Stop() (and a restart) clears _process first.
+        process.Exited += (_, _) =>
+        {
+            if (ReferenceEquals(process, _process)) Exited?.Invoke(TryGetExitCode(process));
+        };
 
         process.Start();
         process.BeginOutputReadLine();
@@ -174,14 +178,16 @@ public sealed class LlamaServerLauncher
 
     public void Stop()
     {
-        if (_process is null) return;
+        var process = _process;
+        if (process is null) return;
+        _process = null; // first, so its Exited event isn't reported as a crash
 
         try
         {
-            if (!_process.HasExited)
+            if (!process.HasExited)
             {
-                _process.Kill(entireProcessTree: true);
-                _process.WaitForExit(5000);
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(5000);
             }
         }
         catch
@@ -190,8 +196,7 @@ public sealed class LlamaServerLauncher
         }
         finally
         {
-            _process.Dispose();
-            _process = null;
+            process.Dispose();
         }
     }
 

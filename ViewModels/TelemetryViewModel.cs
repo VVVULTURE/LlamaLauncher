@@ -1,0 +1,691 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using Avalonia.Threading;
+using LlamaLauncher.Models;
+using LlamaLauncher.Mvvm;
+using LlamaLauncher.Services;
+
+namespace LlamaLauncher.ViewModels;
+
+/// <summary>What the server is doing, as the cluster shows it.</summary>
+public enum ServerPhase
+{
+    Stopped,
+    Loading,
+    Idle,
+    ReadingPrompt,
+    Generating
+}
+
+/// <summary>
+/// Drives the live gauge cluster. Generation and prompt speed come from polling
+/// llama-server's /slots endpoint (token counts while a request runs); the official
+/// end-of-request figures and draft acceptance come from the server's log lines; GPU
+/// load, memory, temperature and power come from nvidia-smi.
+/// </summary>
+public sealed class TelemetryViewModel : ObservableObject, IDisposable
+{
+    private const int SparkSeconds = 60;
+    private static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
+
+    private readonly SlotsPoller _poller = new();
+    private readonly GpuMonitor _gpu = new();
+    private readonly DispatcherTimer _pollTimer;
+    private readonly DispatcherTimer _clockTimer;
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private CancellationTokenSource _cancel = new();
+
+    private ModelConfig? _cfg;
+    private DateTime _startedUtc;
+    private DateTime? _lastRequestEndUtc;
+    private bool _polling;
+    private bool _everReachable;
+    private SlotsStatus _lastStatus = SlotsStatus.Unreachable;
+
+    private readonly Dictionary<int, (int Task, int Prompt, int Gen)> _prevSlots = new();
+    private double _lastPollSeconds = double.NaN;
+    private double _smoothing = 2.0;
+    private double _genSmoothed;
+    private double _promptSmoothed;
+
+    // Current request (from /slots).
+    private int _reqTask = -1;
+    private int _reqPromptTokens;
+    private int _reqGenerated;
+    private double _reqPromptStart = double.NaN;
+    private double _reqPromptSeconds;
+    private int _contextUsed;
+    private int _contextSize;
+
+    // Last finished request (from llama-server's log).
+    private double _lastGenTps = double.NaN;
+    private double _lastPromptTps = double.NaN;
+    private int _lastPromptTokens;
+    private double _lastPromptMs;
+    private double _lastDraft = double.NaN;
+
+    private GpuSample? _gpuSample;
+    private double _vramBaselineGb = double.NaN;
+    private double _vramPeakGb;
+
+    private readonly Queue<double> _spark = new();
+
+    public TelemetryViewModel()
+    {
+        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _pollTimer.Tick += async (_, _) => await PollAsync();
+
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _clockTimer.Tick += (_, _) => OnClockTick();
+
+        _gpu.SampleReceived += sample => Dispatcher.UIThread.Post(() => OnGpuSample(sample));
+        _gpu.Unavailable += _ => Dispatcher.UIThread.Post(OnGpuUnavailable);
+
+        Refresh();
+    }
+
+    // ---- Hooks for MainViewModel --------------------------------------------
+
+    /// <summary>Best generation speed seen for a profile (NaN = none).</summary>
+    public Func<string, double>? BestFor { get; set; }
+
+    /// <summary>Called when a request finishes: profile, generation tok/s, output tokens.</summary>
+    public Action<string, double, int>? RequestFinished { get; set; }
+
+    /// <summary>Called with the most GPU memory the running profile has used, net of what was in use before it loaded.</summary>
+    public Action<ModelConfig, double>? PeakVramMeasured { get; set; }
+
+    /// <summary>Raised when nvidia-smi reports a new card total (the Garage fit bars scale to it).</summary>
+    public event Action? GpuTotalChanged;
+
+    /// <summary>Applies the Setup options. Safe to call at any time.</summary>
+    public void Configure(int refreshMs, double smoothingSeconds, int gpuIndex)
+    {
+        refreshMs = Math.Clamp(refreshMs, 200, 5000);
+        _pollTimer.Interval = TimeSpan.FromMilliseconds(refreshMs);
+        _smoothing = Math.Max(0, smoothingSeconds);
+        RefreshText = refreshMs < 1000
+            ? (refreshMs / 1000.0).ToString("0.##", Ci) + " s"
+            : (refreshMs / 1000.0).ToString("0.#", Ci) + " s";
+        _gpu.Start(gpuIndex, Math.Max(500, refreshMs));
+        Refresh();
+    }
+
+    public void OnServerStarted(ModelConfig cfg)
+    {
+        _cancel.Cancel();
+        _cancel = new CancellationTokenSource();
+
+        _cfg = cfg;
+        _startedUtc = DateTime.UtcNow;
+        _lastRequestEndUtc = null;
+        _everReachable = false;
+        _lastStatus = SlotsStatus.Unreachable;
+        _prevSlots.Clear();
+        _lastPollSeconds = double.NaN;
+        _genSmoothed = 0;
+        _promptSmoothed = 0;
+        _reqTask = -1;
+        _reqPromptTokens = 0;
+        _reqGenerated = 0;
+        _reqPromptStart = double.NaN;
+        _reqPromptSeconds = 0;
+        _contextUsed = 0;
+        _contextSize = cfg.ContextSize;
+        _lastGenTps = double.NaN;
+        _lastPromptTps = double.NaN;
+        _lastPromptTokens = 0;
+        _lastPromptMs = 0;
+        _lastDraft = double.NaN;
+        _vramBaselineGb = _gpuSample?.MemoryUsedGb ?? double.NaN;
+        _vramPeakGb = 0;
+        _spark.Clear();
+        Phase = ServerPhase.Loading;
+
+        _pollTimer.Start();
+        _clockTimer.Start();
+        Refresh();
+    }
+
+    public void OnServerStopped()
+    {
+        ReportPeakVram();
+        _cancel.Cancel();
+        _pollTimer.Stop();
+        _clockTimer.Stop();
+        _cfg = null;
+        _prevSlots.Clear();
+        _spark.Clear();
+        _contextUsed = 0;
+        Phase = ServerPhase.Stopped;
+        Refresh();
+    }
+
+    /// <summary>What to show in the middle of the dial while the server is stopped.</summary>
+    public void SetStoppedModel(string title, string detail, int contextSize)
+    {
+        _stoppedTitle = title;
+        _stoppedDetail = detail;
+        if (_cfg is null) _contextSize = contextSize;
+        Refresh();
+    }
+
+    private string _stoppedTitle = "No model selected";
+    private string _stoppedDetail = string.Empty;
+
+    /// <summary>Feeds one line of llama-server output; picks out the end-of-request timings.</summary>
+    public void OnLogLine(string line)
+    {
+        if (_cfg is null) return;
+        switch (ServerTimingParser.Parse(line))
+        {
+            case PromptTiming p:
+                _lastPromptTps = p.TokensPerSecond;
+                _lastPromptTokens = p.Tokens;
+                _lastPromptMs = p.Milliseconds;
+                break;
+            case GenerationTiming g:
+                if (g.Tokens > 0) _lastGenTps = g.TokensPerSecond;
+                _lastRequestEndUtc = DateTime.UtcNow;
+                RequestFinished?.Invoke(_cfg.ProfileName, g.TokensPerSecond, g.Tokens);
+                ReportPeakVram();
+                // Without /slots the log is the only signal; the request is over.
+                if (_lastStatus != SlotsStatus.Ok) Phase = ServerPhase.Idle;
+                break;
+            case DraftTiming d:
+                _lastDraft = d.Rate;
+                break;
+            default:
+                return;
+        }
+        Refresh();
+    }
+
+    // ---- Polling --------------------------------------------------------------
+
+    private async System.Threading.Tasks.Task PollAsync()
+    {
+        if (_polling || _cfg is null) return;
+        _polling = true;
+        try
+        {
+            var cfg = _cfg;
+            var (status, slots) = await _poller.PollAsync(cfg.Host, cfg.Port, _cancel.Token);
+            if (!ReferenceEquals(cfg, _cfg)) return; // server changed while waiting
+            Apply(status, slots);
+        }
+        finally
+        {
+            _polling = false;
+        }
+    }
+
+    private void Apply(SlotsStatus status, IReadOnlyList<SlotState> slots)
+    {
+        _lastStatus = status;
+        var now = _clock.Elapsed.TotalSeconds;
+
+        if (status != SlotsStatus.Ok)
+        {
+            if (!_everReachable)
+                Phase = ServerPhase.Loading;
+            else if (status == SlotsStatus.Unsupported && Phase is ServerPhase.ReadingPrompt or ServerPhase.Generating)
+                Phase = ServerPhase.Idle;
+
+            if (status == SlotsStatus.Unsupported) _everReachable = true;
+            _lastPollSeconds = now;
+            Refresh();
+            return;
+        }
+
+        _everReachable = true;
+        var dt = double.IsNaN(_lastPollSeconds) ? 0 : now - _lastPollSeconds;
+        _lastPollSeconds = now;
+
+        double genDelta = 0, promptDelta = 0;
+        var processing = false;
+        var generating = false;
+        var contextUsed = 0;
+        var contextSize = 0;
+        SlotState? busy = null;
+
+        foreach (var s in slots)
+        {
+            contextSize = Math.Max(contextSize, s.ContextSize);
+            contextUsed = Math.Max(contextUsed, s.TokensInContext);
+
+            if (_prevSlots.TryGetValue(s.Id, out var prev) && prev.Task == s.TaskId)
+            {
+                genDelta += Math.Max(0, s.TokensGenerated - prev.Gen);
+                promptDelta += Math.Max(0, s.PromptTokensProcessed - prev.Prompt);
+            }
+            else if (s.IsProcessing)
+            {
+                genDelta += s.TokensGenerated;
+                promptDelta += s.PromptTokensProcessed;
+            }
+            _prevSlots[s.Id] = (s.TaskId, s.PromptTokensProcessed, s.TokensGenerated);
+
+            if (s.IsProcessing)
+            {
+                processing = true;
+                busy ??= s;
+                if (s.TokensGenerated > 0) generating = true;
+            }
+        }
+
+        if (contextSize > 0) _contextSize = contextSize;
+        _contextUsed = contextUsed;
+
+        var alpha = _smoothing <= 0 || dt <= 0 ? 1 : 1 - Math.Exp(-dt / _smoothing);
+
+        if (busy is not null)
+        {
+            if (busy.TaskId != _reqTask)
+            {
+                _reqTask = busy.TaskId;
+                _reqPromptStart = now - dt;
+                _reqPromptSeconds = 0;
+                _genSmoothed = 0;
+                _promptSmoothed = 0;
+            }
+            _reqPromptTokens = busy.PromptTokensProcessed;
+            _reqGenerated = busy.TokensGenerated;
+        }
+
+        if (dt > 0)
+        {
+            if (generating)
+            {
+                var rate = genDelta / dt;
+                _genSmoothed = _genSmoothed <= 0 ? rate : _genSmoothed + alpha * (rate - _genSmoothed);
+            }
+            else if (processing)
+            {
+                var rate = promptDelta / dt;
+                _promptSmoothed = _promptSmoothed <= 0 ? rate : _promptSmoothed + alpha * (rate - _promptSmoothed);
+                if (!double.IsNaN(_reqPromptStart)) _reqPromptSeconds = now - _reqPromptStart;
+            }
+        }
+
+        Phase = !processing ? ServerPhase.Idle : generating ? ServerPhase.Generating : ServerPhase.ReadingPrompt;
+        Refresh();
+    }
+
+    private void OnClockTick()
+    {
+        if (_cfg is null) return;
+        _spark.Enqueue(Phase == ServerPhase.Generating ? _genSmoothed : 0);
+        while (_spark.Count > SparkSeconds) _spark.Dequeue();
+        Spark = _spark.ToArray();
+        Refresh();
+    }
+
+    private void OnGpuSample(GpuSample sample)
+    {
+        var totalChanged = _gpuSample is null || Math.Abs(_gpuSample.MemoryTotalGb - sample.MemoryTotalGb) > 0.01;
+        _gpuSample = sample;
+        GpuAvailable = true;
+        GpuName = sample.Name;
+        if (_cfg is not null && Phase == ServerPhase.Loading)
+        {
+            // While a switch unloads the previous model, memory dips; the lowest reading is the baseline.
+            _vramBaselineGb = double.IsNaN(_vramBaselineGb) ? sample.MemoryUsedGb : Math.Min(_vramBaselineGb, sample.MemoryUsedGb);
+        }
+        else if (_cfg is not null)
+        {
+            _vramPeakGb = Math.Max(_vramPeakGb, sample.MemoryUsedGb);
+        }
+        if (totalChanged) GpuTotalChanged?.Invoke();
+        Refresh();
+    }
+
+    private void OnGpuUnavailable()
+    {
+        _gpuSample = null;
+        GpuAvailable = false;
+        Refresh();
+    }
+
+    private void ReportPeakVram()
+    {
+        if (_cfg is null || _vramPeakGb <= 0 || double.IsNaN(_vramBaselineGb)) return;
+        var used = _vramPeakGb - _vramBaselineGb;
+        if (used > 0.2) PeakVramMeasured?.Invoke(_cfg, used);
+    }
+
+    // ---- Bound state -------------------------------------------------------
+
+    private ServerPhase _phase = ServerPhase.Stopped;
+    public ServerPhase Phase
+    {
+        get => _phase;
+        private set
+        {
+            if (SetProperty(ref _phase, value))
+            {
+                OnPropertyChanged(nameof(IsServerRunning));
+                OnPropertyChanged(nameof(IsLive));
+                OnPropertyChanged(nameof(IsIdle));
+                OnPropertyChanged(nameof(IsStopped));
+                OnPropertyChanged(nameof(IsLoading));
+                OnPropertyChanged(nameof(IsGenerating));
+                OnPropertyChanged(nameof(IsReadingPrompt));
+            }
+        }
+    }
+
+    public bool IsGenerating => _phase == ServerPhase.Generating;
+    public bool IsReadingPrompt => _phase == ServerPhase.ReadingPrompt;
+
+    public bool IsServerRunning => _phase != ServerPhase.Stopped;
+    public bool IsLive => _phase is ServerPhase.Generating or ServerPhase.ReadingPrompt;
+    public bool IsIdle => _phase == ServerPhase.Idle;
+    public bool IsStopped => _phase == ServerPhase.Stopped;
+    public bool IsLoading => _phase == ServerPhase.Loading;
+
+    private bool _gpuAvailable;
+    public bool GpuAvailable { get => _gpuAvailable; private set => SetProperty(ref _gpuAvailable, value); }
+
+    private string _gpuName = string.Empty;
+    public string GpuName { get => _gpuName; private set => SetProperty(ref _gpuName, value); }
+
+    /// <summary>Card memory in GB, or 0 when nvidia-smi isn't available.</summary>
+    public double GpuTotalGb => _gpuSample?.MemoryTotalGb ?? 0;
+
+    public string GpuSummary => _gpuSample is { } g
+        ? $"{g.Name.Replace("NVIDIA ", string.Empty).Replace("GeForce ", string.Empty)}, {g.MemoryTotalGb:0} GB"
+        : "Not found (needs an NVIDIA card and driver)";
+
+    private string _refreshText = "0.5 s";
+    public string RefreshText { get => _refreshText; private set => SetProperty(ref _refreshText, value); }
+
+    private IReadOnlyList<double> _sparkValues = Array.Empty<double>();
+    public IReadOnlyList<double> Spark { get => _sparkValues; private set => SetProperty(ref _sparkValues, value); }
+
+    // Status chip
+    private string _statusText = string.Empty;
+    public string StatusText { get => _statusText; private set => SetProperty(ref _statusText, value); }
+
+    // Main dial
+    private double _genValue = double.NaN;
+    public double GenValue { get => _genValue; private set => SetProperty(ref _genValue, value); }
+    private double _genGhost = double.NaN;
+    public double GenGhost { get => _genGhost; private set => SetProperty(ref _genGhost, value); }
+    private double _genMax = 80;
+    public double GenMax
+    {
+        get => _genMax;
+        private set
+        {
+            if (SetProperty(ref _genMax, value))
+            {
+                OnPropertyChanged(nameof(GenLabelStep));
+                OnPropertyChanged(nameof(GenMinorStep));
+            }
+        }
+    }
+    public double GenLabelStep => _genMax / 4;
+    public double GenMinorStep => _genMax / 16;
+    private string _genText = "–";
+    public string GenText { get => _genText; private set => SetProperty(ref _genText, value); }
+    private string _genUnit = "tok/s generating";
+    public string GenUnit { get => _genUnit; private set => SetProperty(ref _genUnit, value); }
+    private double _best = double.NaN;
+    public double Best { get => _best; private set => SetProperty(ref _best, value); }
+
+    private string _modelTitle = string.Empty;
+    public string ModelTitle { get => _modelTitle; private set => SetProperty(ref _modelTitle, value); }
+    private string _modelDetail = string.Empty;
+    public string ModelDetail { get => _modelDetail; private set => SetProperty(ref _modelDetail, value); }
+
+    // Prompt dial
+    private double _promptValue = double.NaN;
+    public double PromptValue { get => _promptValue; private set => SetProperty(ref _promptValue, value); }
+    private double _promptGhost = double.NaN;
+    public double PromptGhost { get => _promptGhost; private set => SetProperty(ref _promptGhost, value); }
+    private double _promptMax = 1000;
+    public double PromptMax
+    {
+        get => _promptMax;
+        private set
+        {
+            if (SetProperty(ref _promptMax, value))
+            {
+                OnPropertyChanged(nameof(PromptLabelStep));
+                OnPropertyChanged(nameof(PromptMinorStep));
+            }
+        }
+    }
+    public double PromptLabelStep => _promptMax / 2;
+    public double PromptMinorStep => _promptMax / 10;
+    private string _promptText = "–";
+    public string PromptText { get => _promptText; private set => SetProperty(ref _promptText, value); }
+    private string _promptDetail = "No requests yet";
+    public string PromptDetail { get => _promptDetail; private set => SetProperty(ref _promptDetail, value); }
+
+    // GPU dial
+    private double _gpuLoad = double.NaN;
+    public double GpuLoad { get => _gpuLoad; private set => SetProperty(ref _gpuLoad, value); }
+    private string _gpuLoadText = "–";
+    public string GpuLoadText { get => _gpuLoadText; private set => SetProperty(ref _gpuLoadText, value); }
+    private string _vramText = "GPU not available";
+    public string VramText { get => _vramText; private set => SetProperty(ref _vramText, value); }
+
+    // Small gauges
+    private string _draftText = "–";
+    public string DraftText { get => _draftText; private set => SetProperty(ref _draftText, value); }
+    private int _draftLit;
+    public int DraftLit { get => _draftLit; private set => SetProperty(ref _draftLit, value); }
+
+    private string _contextText = "0";
+    public string ContextText { get => _contextText; private set => SetProperty(ref _contextText, value); }
+    private string _contextOfText = string.Empty;
+    public string ContextOfText { get => _contextOfText; private set => SetProperty(ref _contextOfText, value); }
+    private int _contextLit;
+    public int ContextLit { get => _contextLit; private set => SetProperty(ref _contextLit, value); }
+
+    private string _tempText = "–";
+    public string TempText { get => _tempText; private set => SetProperty(ref _tempText, value); }
+    private int _tempLit;
+    public int TempLit { get => _tempLit; private set => SetProperty(ref _tempLit, value); }
+
+    private string _powerText = "–";
+    public string PowerText { get => _powerText; private set => SetProperty(ref _powerText, value); }
+    private int _powerLit;
+    public int PowerLit { get => _powerLit; private set => SetProperty(ref _powerLit, value); }
+
+    // Load / Stop button
+    private string _buttonDetail = "Ready";
+    public string ButtonDetail { get => _buttonDetail; private set => SetProperty(ref _buttonDetail, value); }
+
+    // ---- Presentation -----------------------------------------------------------
+
+    private void Refresh()
+    {
+        var phase = _phase;
+        var running = _cfg is not null;
+
+        // Status chip
+        StatusText = phase switch
+        {
+            ServerPhase.Stopped => "Server stopped",
+            ServerPhase.Loading => "Loading model",
+            ServerPhase.Idle when _lastStatus == SlotsStatus.Unsupported => "Idle; live speed needs llama-server's /slots",
+            ServerPhase.Idle when _lastStatus == SlotsStatus.Unreachable => "Running; can't reach /slots, showing log figures",
+            ServerPhase.Idle => "Idle, server loaded and waiting",
+            ServerPhase.ReadingPrompt => $"Live, reading the prompt, updating every {RefreshText}",
+            _ => $"Live, updating every {RefreshText}"
+        };
+
+        // Best and scales
+        Best = running && BestFor is not null ? BestFor(_cfg!.ProfileName) : double.NaN;
+        var genPeak = Max(_genSmoothed, _lastGenTps, Best);
+        GenMax = PickScale(genPeak, new[] { 40d, 80, 160, 320, 640 });
+        var promptPeak = Max(_promptSmoothed, _lastPromptTps, ReqPromptRate());
+        PromptMax = PickScale(promptPeak, new[] { 500d, 1000, 2000, 5000, 10000, 20000 });
+
+        // Main dial
+        if (phase == ServerPhase.Generating)
+        {
+            GenValue = _genSmoothed;
+            GenGhost = double.NaN;
+            GenText = _genSmoothed.ToString("0.0", Ci);
+            GenUnit = "tok/s generating";
+        }
+        else if (running && phase != ServerPhase.Loading && !double.IsNaN(_lastGenTps))
+        {
+            GenValue = double.NaN;
+            GenGhost = _lastGenTps;
+            GenText = _lastGenTps.ToString("0.0", Ci);
+            GenUnit = "tok/s, last request";
+        }
+        else
+        {
+            GenValue = double.NaN;
+            GenGhost = double.NaN;
+            GenText = "–";
+            GenUnit = "tok/s generating";
+        }
+
+        // Model title
+        if (!running)
+        {
+            ModelTitle = _stoppedTitle;
+            ModelDetail = _stoppedDetail;
+        }
+        else
+        {
+            ModelTitle = _cfg!.ProfileName;
+            ModelDetail = phase switch
+            {
+                ServerPhase.Loading => "Loading " + _cfg.FileName,
+                ServerPhase.ReadingPrompt => $"Request {_reqTask}, reading {_reqPromptTokens:N0} prompt tokens",
+                ServerPhase.Generating => $"Request {_reqTask}, {_reqGenerated:N0} tokens out",
+                _ => _lastRequestEndUtc is { } end
+                    ? $"Waiting for a request, last one {Ago(end)} ago"
+                    : "Waiting for the first request"
+            };
+        }
+
+        // Prompt dial
+        if (phase == ServerPhase.ReadingPrompt)
+        {
+            PromptValue = _promptSmoothed;
+            PromptGhost = double.NaN;
+            PromptText = _promptSmoothed.ToString("0", Ci);
+            PromptDetail = $"{_reqPromptTokens:N0} tokens read in {_reqPromptSeconds:0.0} s";
+        }
+        else if (phase == ServerPhase.Generating && ReqPromptRate() > 0)
+        {
+            PromptValue = double.NaN;
+            PromptGhost = ReqPromptRate();
+            PromptText = ReqPromptRate().ToString("0", Ci);
+            PromptDetail = $"{_reqPromptTokens:N0} tokens read in {_reqPromptSeconds:0.0} s";
+        }
+        else if (running && !double.IsNaN(_lastPromptTps))
+        {
+            PromptValue = double.NaN;
+            PromptGhost = _lastPromptTps;
+            PromptText = _lastPromptTps.ToString("0", Ci);
+            PromptDetail = $"Last request: {_lastPromptTokens:N0} tokens in {_lastPromptMs / 1000:0.0} s";
+        }
+        else
+        {
+            PromptValue = double.NaN;
+            PromptGhost = double.NaN;
+            PromptText = "–";
+            PromptDetail = running ? "Waiting for the first request" : "No requests yet";
+        }
+
+        // GPU
+        if (_gpuSample is { } g)
+        {
+            GpuLoad = double.IsNaN(g.LoadPercent) ? double.NaN : g.LoadPercent;
+            GpuLoadText = double.IsNaN(g.LoadPercent) ? "–" : g.LoadPercent.ToString("0", Ci) + "%";
+            VramText = $"{g.MemoryUsedGb:0.0} GB VRAM in use";
+            TempText = double.IsNaN(g.TemperatureC) ? "–" : g.TemperatureC.ToString("0", Ci);
+            TempLit = double.IsNaN(g.TemperatureC) ? 0 : (int)Math.Clamp(Math.Round(g.TemperatureC / 10), 0, 10);
+            PowerText = double.IsNaN(g.PowerW) ? "–" : g.PowerW.ToString("0", Ci);
+            var limit = double.IsNaN(g.PowerLimitW) || g.PowerLimitW <= 0 ? 0 : g.PowerLimitW;
+            PowerLit = double.IsNaN(g.PowerW) || limit <= 0 ? 0 : (int)Math.Clamp(Math.Round(10 * g.PowerW / limit), 0, 10);
+        }
+        else
+        {
+            GpuLoad = double.NaN;
+            GpuLoadText = "–";
+            VramText = "GPU not available";
+            TempText = "–";
+            TempLit = 0;
+            PowerText = "–";
+            PowerLit = 0;
+        }
+        OnPropertyChanged(nameof(GpuSummary));
+        OnPropertyChanged(nameof(GpuTotalGb));
+
+        // Draft
+        if (running && !double.IsNaN(_lastDraft))
+        {
+            DraftText = (_lastDraft * 100).ToString("0", Ci);
+            DraftLit = (int)Math.Clamp(Math.Round(_lastDraft * 10), 0, 10);
+        }
+        else
+        {
+            DraftText = "–";
+            DraftLit = 0;
+        }
+
+        // Context
+        ContextText = FormatTokens(running ? _contextUsed : 0);
+        ContextOfText = _contextSize > 0 ? " of " + ModelNaming.ContextLabel(_contextSize) : string.Empty;
+        ContextLit = _contextSize > 0 && running
+            ? (int)Math.Clamp(Math.Ceiling(10.0 * _contextUsed / _contextSize - 0.001), 0, 10)
+            : 0;
+
+        // Button
+        ButtonDetail = phase switch
+        {
+            ServerPhase.Stopped => "Ready",
+            ServerPhase.Loading => "Loading",
+            ServerPhase.Idle when _lastRequestEndUtc is { } end => "Idle " + Ago(end),
+            _ => "Running " + Ago(_startedUtc)
+        };
+    }
+
+    private double ReqPromptRate()
+        => _reqPromptSeconds > 0.05 ? _reqPromptTokens / _reqPromptSeconds : 0;
+
+    private static double Max(params double[] values)
+        => values.Where(v => !double.IsNaN(v)).DefaultIfEmpty(0).Max();
+
+    private static double PickScale(double peak, double[] scales)
+    {
+        foreach (var s in scales)
+            if (peak * 1.1 <= s) return s;
+        return scales[^1];
+    }
+
+    private static string FormatTokens(int tokens)
+        => tokens >= 1000 ? (tokens / 1000.0).ToString("0.0", Ci) + "K" : tokens.ToString(Ci);
+
+    private static string Ago(DateTime utc)
+    {
+        var span = DateTime.UtcNow - utc;
+        if (span.TotalSeconds < 60) return $"{Math.Max(0, (int)span.TotalSeconds)} s";
+        if (span.TotalMinutes < 60) return $"{(int)span.TotalMinutes} min";
+        return $"{(int)span.TotalHours} h {span.Minutes} min";
+    }
+
+    public void Dispose()
+    {
+        _cancel.Cancel();
+        _pollTimer.Stop();
+        _clockTimer.Stop();
+        _poller.Dispose();
+        _gpu.Dispose();
+    }
+}

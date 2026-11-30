@@ -4,151 +4,288 @@
         x:Class="LlamaLauncher.SetupWindow"
         Title="Llama Launcher - Setup"
         Icon="/app.ico"
-        Width="860" MinWidth="680"
-        SizeToContent="Height" MaxHeight="900"
+        Width="1020" MinWidth="820"
+        SizeToContent="Height" MaxHeight="920"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        Background="{DynamicResource BgBrush}">
+        Background="#1D2638">
 
     <Window.Styles>
-        <Style Selector="TextBlock.rowlabel">
-            <Setter Property="Width" Value="190"/>
-        </Style>
         <Style Selector="Border.card">
-            <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Padding" Value="14,10,14,12"/>
-            <Setter Property="Margin" Value="0,0,0,12"/>
+            <Setter Property="Padding" Value="14,10,14,10"/>
         </Style>
-        <Style Selector="Border.card TextBlock.section">
-            <Setter Property="Margin" Value="0,0,0,6"/>
+        <Style Selector="TextBlock.lbl">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{DynamicResource SoftTextBrush}"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
         </Style>
-        <!-- Lines up checkboxes / button rows with the text boxes above them. -->
-        <Style Selector=":is(Panel).indent">
-            <Setter Property="Margin" Value="190,4,0,0"/>
+        <Style Selector="StackPanel.field">
+            <Setter Property="Margin" Value="0,0,0,9"/>
+        </Style>
+        <Style Selector="Border.trow">
+            <Setter Property="BorderBrush" Value="#2A3650"/>
+            <Setter Property="BorderThickness" Value="0,1,0,0"/>
+            <Setter Property="Padding" Value="0,7"/>
+        </Style>
+        <Style Selector="TextBlock.note">
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style Selector="TextBlock.ok">
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+        <Style Selector="TextBlock.danger">
+            <Setter Property="Foreground" Value="{DynamicResource DangerSoftBrush}"/>
         </Style>
     </Window.Styles>
 
-    <DockPanel Margin="16">
+    <DockPanel Margin="22,18,22,16">
 
-        <!-- ================= Footer ================= -->
-        <DockPanel DockPanel.Dock="Bottom" Margin="0,4,0,0">
-            <Button DockPanel.Dock="Right" Content="Close" Classes="accent" Width="110"
+        <!-- Header -->
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <TextBlock Text="Setup" FontFamily="{StaticResource CondFont}" FontWeight="SemiBold" FontSize="28"/>
+            <TextBlock Classes="sub" Text="Changes save when you close this window. A new models folder is rescanned automatically."/>
+        </StackPanel>
+
+        <!-- Footer -->
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="Close" Classes="outline" Width="110" HorizontalContentAlignment="Center"
                     IsCancel="True" Click="Close_Click"/>
-            <TextBlock Classes="muted" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap"
-                       Text="Changes are saved when this window closes. A new models folder is rescanned automatically."/>
-        </DockPanel>
+        </StackPanel>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
-            <StackPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="12"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="12"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-                <!-- ================= llama-server ================= -->
-                <Border Classes="card">
+                <!-- ================= llama.cpp ================= -->
+                <Border Grid.Row="0" Grid.Column="0" Classes="card">
                     <StackPanel>
-                        <TextBlock Classes="section" Text="LLAMA-SERVER"/>
+                        <TextBlock Classes="h" Text="llama.cpp" Margin="0,0,0,6"/>
 
-                        <DockPanel Classes="row">
-                            <TextBlock Classes="rowlabel" Text="llama-server executable"/>
-                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseServer_Click" Margin="8,0,0,0"/>
-                            <TextBox Text="{Binding ServerPath}"/>
-                        </DockPanel>
-
-                        <DockPanel Classes="row">
-                            <TextBlock Classes="rowlabel" Text="Models folder"/>
-                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseModels_Click" Margin="8,0,0,0"/>
-                            <TextBox Text="{Binding ModelsFolder}"/>
-                        </DockPanel>
-
-                        <DockPanel Classes="row">
-                            <TextBlock Classes="rowlabel" Text="llama-server config.ini"/>
-                            <Button DockPanel.Dock="Right" Content="Write .ini" Command="{Binding WriteIniCommand}" Margin="8,0,0,0"/>
-                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseIni_Click" Margin="8,0,0,0"/>
-                            <TextBox Text="{Binding PresetIniPath}" Watermark="blank = config.ini next to the app"/>
-                        </DockPanel>
-
-                        <StackPanel Classes="indent">
-                            <CheckBox Content="Auto-write config.ini on save" IsChecked="{Binding WritePresetIni}"/>
+                        <StackPanel Classes="field">
+                            <TextBlock Classes="lbl" Text="llama-server"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Browse" Click="BrowseServer_Click" Margin="8,0,0,0"/>
+                                <TextBox Classes="mono" Text="{Binding ServerPath}"/>
+                            </DockPanel>
                         </StackPanel>
+
+                        <StackPanel Classes="field">
+                            <TextBlock Classes="lbl" Text="Models folder"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Browse" Click="BrowseModels_Click" Margin="8,0,0,0"/>
+                                <TextBox Classes="mono" Text="{Binding ModelsFolder}"/>
+                            </DockPanel>
+                        </StackPanel>
+
+                        <StackPanel Classes="field">
+                            <TextBlock Classes="lbl" Text="config.ini preset"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Write now" Command="{Binding WriteIniCommand}" Margin="8,0,0,0"/>
+                                <Button DockPanel.Dock="Right" Content="Browse" Click="BrowseIni_Click" Margin="8,0,0,0"/>
+                                <TextBox Classes="mono" Text="{Binding PresetIniPath}" Watermark="Blank: config.ini next to the app"/>
+                            </DockPanel>
+                        </StackPanel>
+
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding WritePresetIni}"/>
+                                <TextBlock Text="Write config.ini every time you save a profile" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </DockPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- ================= Live gauges ================= -->
+                <Border Grid.Row="0" Grid.Column="2" Classes="card">
+                    <StackPanel>
+                        <TextBlock Classes="h" Text="Live gauges" Margin="0,0,0,6"/>
+
+                        <Border Classes="trow" BorderThickness="0">
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" Background="{DynamicResource WellBrush}"
+                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                        CornerRadius="12" Padding="10,2" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Telemetry.GpuSummary}" FontSize="12" FontWeight="Medium"/>
+                                </Border>
+                                <StackPanel>
+                                    <TextBlock Text="GPU"/>
+                                    <TextBlock Classes="note" Text="Read with nvidia-smi"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <TextBox DockPanel.Dock="Right" Width="70" Text="{Binding GpuIndex}" HorizontalContentAlignment="Center"/>
+                                <StackPanel>
+                                    <TextBlock Text="GPU number"/>
+                                    <TextBlock Classes="note" Text="0 is the first card. Only matters with more than one."/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <ListBox DockPanel.Dock="Right" Classes="seg" Width="210"
+                                         SelectedIndex="{Binding TelemetryRefreshIndex, Mode=TwoWay}">
+                                    <ListBoxItem Content="0.25 s"/>
+                                    <ListBoxItem Content="0.5 s"/>
+                                    <ListBoxItem Content="1 s"/>
+                                </ListBox>
+                                <TextBlock Text="Refresh rate" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <ListBox DockPanel.Dock="Right" Classes="seg" Width="210"
+                                         SelectedIndex="{Binding SmoothingIndex, Mode=TwoWay}">
+                                    <ListBoxItem Content="Off"/>
+                                    <ListBoxItem Content="1 s"/>
+                                    <ListBoxItem Content="2 s"/>
+                                    <ListBoxItem Content="4 s"/>
+                                </ListBox>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Smooth the tok/s needle"/>
+                                    <TextBlock Classes="note" Text="Speculative decoding makes the raw rate jumpy"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding RememberBestTps}"/>
+                                <TextBlock Text="Remember the best tok/s for each profile" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </DockPanel>
+                        </Border>
+
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Classes="small" Content="Clear" Command="{Binding ClearHistoryCommand}"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Clear saved run history"/>
+                                    <TextBlock Classes="note" Text="Best speeds and measured memory use"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
                     </StackPanel>
                 </Border>
 
                 <!-- ================= OpenCode ================= -->
-                <Border Classes="card">
+                <Border Grid.Row="2" Grid.Column="0" Classes="card">
                     <StackPanel>
-                        <TextBlock Classes="section" Text="OPENCODE"/>
+                        <TextBlock Classes="h" Text="OpenCode" Margin="0,0,0,6"/>
 
-                        <DockPanel Classes="row">
-                            <TextBlock Classes="rowlabel" Text="opencode.json"/>
-                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseOpenCode_Click" Margin="8,0,0,0"/>
-                            <TextBox Text="{Binding OpenCodePath}"/>
-                        </DockPanel>
-
-                        <StackPanel Classes="indent">
-                            <CheckBox Content="Sync context on load" IsChecked="{Binding SyncOpenCode}"/>
+                        <StackPanel Classes="field">
+                            <TextBlock Classes="lbl" Text="opencode.json"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Browse" Click="BrowseOpenCode_Click" Margin="8,0,0,0"/>
+                                <TextBox Classes="mono" Text="{Binding OpenCodePath}" Watermark="Blank: off"/>
+                            </DockPanel>
                         </StackPanel>
 
-                        <TextBlock Classes="muted" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
-                                   Text="MCP servers, LSP and OpenCode YOLO-DANGEROUS stay on the main window under 'OpenCode agent tools'."/>
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding SyncOpenCode}"/>
+                                <TextBlock Text="Set the model and context in opencode.json when a model loads"
+                                           VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </DockPanel>
+                        </Border>
+
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding YoloDangerous, Mode=TwoWay}"
+                                              Click="OpenCodeYolo_Click"/>
+                                <StackPanel>
+                                    <TextBlock Classes="danger" Text="Skip all permission prompts"/>
+                                    <TextBlock Classes="note" Text="The agent can run any command and edit any file without asking. Written on the next load or Apply."/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <TextBlock Classes="note" Margin="0,4,0,0"
+                                   Text="MCP servers and C# LSP are on the main window under Agent tools."/>
                     </StackPanel>
                 </Border>
 
                 <!-- ================= Claude Code ================= -->
-                <Border Classes="card">
+                <Border Grid.Row="2" Grid.Column="2" Classes="card">
                     <StackPanel>
-                        <TextBlock Classes="section" Text="CLAUDE CODE"/>
+                        <TextBlock Classes="h" Text="Claude Code" Margin="0,0,0,6"/>
 
-                        <DockPanel Classes="row">
-                            <TextBlock Classes="rowlabel" Text="Claude Code settings.json"/>
-                            <Button DockPanel.Dock="Right" Content="Default" Command="{Binding UseDefaultClaudeCodePathCommand}"
-                                    Margin="8,0,0,0" ToolTip.Tip="Use %USERPROFILE%\.claude\settings.json"/>
-                            <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseClaudeCode_Click" Margin="8,0,0,0"/>
-                            <TextBox Text="{Binding ClaudeCodePath}"
-                                     Watermark="blank = off  (click Default for %USERPROFILE%\.claude\settings.json)"
-                                     ToolTip.Tip="Claude Code's user settings file. If Claude Code runs in WSL, browse to \\wsl.localhost\Ubuntu\home\YOU\.claude\settings.json instead."/>
-                        </DockPanel>
+                        <StackPanel Classes="field">
+                            <TextBlock Classes="lbl" Text="settings.json"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Use default" Command="{Binding UseDefaultClaudeCodePathCommand}"
+                                        Margin="8,0,0,0" ToolTip.Tip="%USERPROFILE%\.claude\settings.json"/>
+                                <Button DockPanel.Dock="Right" Content="Browse" Click="BrowseClaudeCode_Click" Margin="8,0,0,0"/>
+                                <TextBox Classes="mono" Text="{Binding ClaudeCodePath}" Watermark="Blank: off"
+                                         ToolTip.Tip="Claude Code's user settings file. If Claude Code runs in WSL, browse to \\wsl.localhost\Ubuntu\home\YOU\.claude\settings.json instead."/>
+                            </DockPanel>
+                        </StackPanel>
 
-                        <WrapPanel Classes="indent" Orientation="Horizontal">
-                            <Button Content="Apply" Classes="accent" Command="{Binding ApplyClaudeCodeCommand}"
-                                    Margin="0,0,8,4"
-                                    ToolTip.Tip="Point Claude Code at the running profile (or the selected one) without relaunching the server."/>
-                            <Button Content="Restore Anthropic" Command="{Binding RestoreClaudeCodeCommand}"
-                                    Margin="0,0,16,4"
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding SyncClaudeCode}"/>
+                                <TextBlock Text="Point Claude Code at the model when it loads" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </DockPanel>
+                        </Border>
+
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding ClaudeCodeYolo, Mode=TwoWay}"
+                                              Click="ClaudeCodeYolo_Click"/>
+                                <StackPanel>
+                                    <TextBlock Classes="danger" Text="Skip all permission prompts"/>
+                                    <TextBlock Classes="note" Text="Every tool runs without asking (bypassPermissions)"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,2">
+                            <Button Content="Apply now" Command="{Binding ApplyClaudeCodeCommand}"
+                                    ToolTip.Tip="Point Claude Code at the running profile (or the selected one) without restarting the server."/>
+                            <Button Content="Restore Anthropic settings" Command="{Binding RestoreClaudeCodeCommand}"
                                     ToolTip.Tip="Remove LlamaLauncher's settings so Claude Code uses Anthropic's servers and your normal login again."/>
-                            <CheckBox Content="Sync on load" Margin="0,0,16,4"
-                                      VerticalAlignment="Center" IsChecked="{Binding SyncClaudeCode}"/>
-                            <CheckBox Content="YOLO-DANGEROUS" Margin="0,0,0,4"
-                                      Foreground="{DynamicResource DangerBrush}" FontWeight="SemiBold"
-                                      VerticalAlignment="Center"
-                                      IsChecked="{Binding ClaudeCodeYolo, Mode=TwoWay}"
-                                      Click="ClaudeCodeYolo_Click"
-                                      ToolTip.Tip="Sets permissions.defaultMode to bypassPermissions: Claude Code runs every tool (shell, edits, deletes) without asking. Unchecking removes it (a mode you set yourself is left alone)."/>
-                        </WrapPanel>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 
                 <!-- ================= Updates ================= -->
-                <Border Classes="card">
-                    <StackPanel>
-                        <TextBlock Classes="section" Text="UPDATES"/>
-
-                        <DockPanel Classes="row">
-                            <TextBlock Classes="rowlabel" Text="{Binding VersionText, StringFormat='Installed: {0}'}"/>
-                            <Button Content="Check for updates" Command="{Binding CheckForUpdatesCommand}"
-                                    Margin="0,0,16,0"/>
-                            <CheckBox Content="Check at startup" IsChecked="{Binding CheckUpdatesOnStartup}"
-                                      VerticalAlignment="Center"
-                                      ToolTip.Tip="Check GitHub for a newer LlamaLauncher release each time the app starts."/>
-                        </DockPanel>
-
-                        <TextBlock Classes="muted" FontSize="11" Margin="190,4,0,0" TextWrapping="Wrap"
-                                   Text="{Binding UpdateCheckStatus}"
-                                   IsVisible="{Binding UpdateCheckStatus, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
-                    </StackPanel>
+                <Border Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3" Classes="card">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <TextBlock Text="Check at startup" VerticalAlignment="Center"/>
+                            <ToggleSwitch IsChecked="{Binding CheckUpdatesOnStartup}"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Classes="h" Text="Updates"/>
+                                <TextBlock Classes="sub" Text="{Binding VersionText, StringFormat='Installed: {0}'}"/>
+                            </StackPanel>
+                            <Button Content="Check for updates" Command="{Binding CheckForUpdatesCommand}" VerticalAlignment="Center"/>
+                            <Button Classes="primary" Content="{Binding UpgradeButtonText}" Command="{Binding UpgradeCommand}"
+                                    IsVisible="{Binding UpdateBannerVisible}" VerticalAlignment="Center"/>
+                            <TextBlock Classes="note" Text="{Binding UpdateCheckStatus}" VerticalAlignment="Center" MaxWidth="360"
+                                       IsVisible="{Binding UpdateCheckStatus, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                        </StackPanel>
+                    </DockPanel>
                 </Border>
-
-            </StackPanel>
+            </Grid>
         </ScrollViewer>
     </DockPanel>
 </Window>

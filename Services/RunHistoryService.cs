@@ -1,0 +1,101 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+
+namespace LlamaLauncher.Services;
+
+/// <summary>What LlamaLauncher remembers about past runs of one profile.</summary>
+public sealed class ProfileRunStats
+{
+    /// <summary>Fastest generation speed seen, from llama-server's own end-of-request timing.</summary>
+    public double BestGenTps { get; set; }
+
+    /// <summary>Generation speed of the most recent request.</summary>
+    public double LastGenTps { get; set; }
+
+    /// <summary>Most GPU memory the server used while this profile ran, in GB.</summary>
+    public double PeakVramGb { get; set; }
+
+    /// <summary>
+    /// The memory-relevant settings when <see cref="PeakVramGb"/> was measured
+    /// (context, layers, cache types...). A different signature means the measurement no longer applies.
+    /// </summary>
+    public string VramSignature { get; set; } = string.Empty;
+
+    public DateTime UpdatedUtc { get; set; }
+}
+
+/// <summary>Stores <see cref="ProfileRunStats"/> in run-history.json next to the config.</summary>
+public sealed class RunHistoryService
+{
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+
+    private readonly string _path;
+    private Dictionary<string, ProfileRunStats> _stats = new(StringComparer.Ordinal);
+
+    public RunHistoryService(string dataDirectory)
+    {
+        _path = Path.Combine(dataDirectory, "run-history.json");
+        Load();
+    }
+
+    public ProfileRunStats? Get(string profile)
+        => _stats.TryGetValue(profile, out var s) ? s : null;
+
+    public ProfileRunStats GetOrAdd(string profile)
+    {
+        if (!_stats.TryGetValue(profile, out var s))
+        {
+            s = new ProfileRunStats();
+            _stats[profile] = s;
+        }
+        return s;
+    }
+
+    public void Rename(string oldProfile, string newProfile)
+    {
+        if (oldProfile == newProfile || !_stats.Remove(oldProfile, out var s)) return;
+        _stats[newProfile] = s;
+        Save();
+    }
+
+    public void Clear()
+    {
+        _stats.Clear();
+        Save();
+    }
+
+    public void Save()
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(_path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(_path, JsonSerializer.Serialize(_stats, Options));
+        }
+        catch (Exception)
+        {
+            // History is a convenience; a write failure must never interrupt the app.
+        }
+    }
+
+    private void Load()
+    {
+        try
+        {
+            if (!File.Exists(_path)) return;
+            var loaded = JsonSerializer.Deserialize<Dictionary<string, ProfileRunStats>>(File.ReadAllText(_path));
+            if (loaded is not null) _stats = new Dictionary<string, ProfileRunStats>(loaded, StringComparer.Ordinal);
+        }
+        catch (Exception)
+        {
+            _stats = new Dictionary<string, ProfileRunStats>(StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>The settings that change memory use; used to decide whether a measurement still applies.</summary>
+    public static string SignatureFor(Models.ModelConfig cfg)
+        => string.Join('|', cfg.FileName, cfg.ContextSize, cfg.GpuLayers, cfg.CacheTypeK, cfg.CacheTypeV,
+                       cfg.NCpuMoe, cfg.Parallel, cfg.UBatchSize, cfg.BatchSize, cfg.SpeculativeEnabled, cfg.SpecType);
+}
