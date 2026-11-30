@@ -101,7 +101,8 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="54"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
+            <!-- Fixed, so the log (which opens over the Garage) can't grow the row. -->
+            <RowDefinition Height="214"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
