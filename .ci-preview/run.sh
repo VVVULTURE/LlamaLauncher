@@ -19,11 +19,11 @@ sleep 12; shot 04-prompt
 sleep 11; shot 05-generating
 sleep 8; shot 06-generating-later
 sleep 14; shot 07-idle
-click 1278 470; sleep 2; shot 08-tune-sheet
-xdotool key Escape; sleep 1
+click 1275 543; sleep 2; shot 08-tune-sheet
+click 400 300; sleep 1
 click 1402 27; sleep 3; shot 09-setup
-xdotool key Escape; sleep 2
+click 1153 827; sleep 2
 click 70 877; sleep 2; shot 10-log
-click 70 610; sleep 1
+click 70 877; sleep 1
 click 710 482; sleep 3; shot 11-stopped
 cp /tmp/fake/config.ini "$OUT/" 2>/dev/null || true

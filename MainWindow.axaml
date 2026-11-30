@@ -255,24 +255,24 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Centre readout -->
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,128,0,0">
-                        <TextBlock Classes="big genval" Classes.dim="{Binding !Telemetry.IsGenerating}"
-                                   Text="{Binding Telemetry.GenText}" FontSize="96" HorizontalAlignment="Center"/>
-                        <TextBlock Classes="unit" Text="{Binding Telemetry.GenUnit}" Margin="0,-10,0,0"/>
-                    </StackPanel>
+                    <!-- Centre readout. Each piece is placed on its own so the big digits'
+                         tall line box can't push the rest into the dial's end ticks. -->
+                    <TextBlock Classes="big genval" Classes.dim="{Binding !Telemetry.IsGenerating}"
+                               Text="{Binding Telemetry.GenText}" FontSize="96"
+                               HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,128,0,0"/>
+                    <TextBlock Classes="unit" Text="{Binding Telemetry.GenUnit}" VerticalAlignment="Top" Margin="0,240,0,0"/>
 
-                    <c:Sparkline Width="200" Height="40" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,254,0,0"
+                    <c:Sparkline Width="200" Height="40" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,260,0,0"
                                  Values="{Binding Telemetry.Spark}" Maximum="{Binding Telemetry.GenMax}"
                                  Best="{Binding Telemetry.Best}" Stroke="{DynamicResource GenBrush}"
                                  IsVisible="{Binding Telemetry.IsServerRunning}"/>
 
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,300,0,0" Width="300">
-                        <TextBlock Classes="big" Text="{Binding Telemetry.ModelTitle}" FontSize="19"
-                                   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Classes="sub" Text="{Binding Telemetry.ModelDetail}" HorizontalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis" FontSize="12.5"/>
-                    </StackPanel>
+                    <TextBlock Classes="big" Text="{Binding Telemetry.ModelTitle}" FontSize="18"
+                               HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,304,0,0"
+                               MaxWidth="206" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Telemetry.ModelTitle}"/>
+                    <TextBlock Classes="sub" Text="{Binding Telemetry.ModelDetail}" FontSize="12"
+                               HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,331,0,0"
+                               MaxWidth="236" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Telemetry.ModelDetail}"/>
 
                     <!-- Left readout -->
                     <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="22,246,0,0" Width="200">
@@ -493,9 +493,9 @@
                                     <Ellipse Classes="dot on" HorizontalAlignment="Right" VerticalAlignment="Center"
                                              IsVisible="{Binding IsRunning}" ToolTip.Tip="Running"/>
                                 </Grid>
-                                <TextBlock DockPanel.Dock="Top" Classes="big" Text="{Binding ProfileName}" FontSize="17.5"
+                                <TextBlock DockPanel.Dock="Top" Classes="big" Text="{Binding ProfileName}" FontSize="17"
                                            TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
-                                           Height="42" Margin="0,2,0,0"/>
+                                           LineHeight="20" Height="42" Margin="0,3,0,0"/>
                                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="5" Margin="0,4,0,0">
                                     <Border Classes="chip" IsVisible="{Binding Quant, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}">
                                         <TextBlock Text="{Binding Quant}"/>

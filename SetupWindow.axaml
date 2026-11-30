@@ -5,7 +5,7 @@
         Title="Llama Launcher - Setup"
         Icon="/app.ico"
         Width="1020" MinWidth="820"
-        SizeToContent="Height" MaxHeight="920"
+        SizeToContent="Height" MaxHeight="820"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
         Background="#1D2638">
