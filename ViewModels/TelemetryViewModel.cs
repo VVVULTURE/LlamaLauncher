@@ -478,7 +478,15 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
 
     // Small gauges
     private string _draftText = "–";
-    public string DraftText { get => _draftText; private set => SetProperty(ref _draftText, value); }
+    public string DraftText
+    {
+        get => _draftText;
+        private set
+        {
+            if (SetProperty(ref _draftText, value)) OnPropertyChanged(nameof(HasDraft));
+        }
+    }
+    public bool HasDraft => _draftText != "–";
     private int _draftLit;
     public int DraftLit { get => _draftLit; private set => SetProperty(ref _draftLit, value); }
 

@@ -331,7 +331,8 @@
                                 </Grid>
                                 <StackPanel Orientation="Horizontal" Spacing="2">
                                     <TextBlock Classes="minival" Text="{Binding Telemetry.DraftText}"/>
-                                    <TextBlock Classes="sub" Text="%" VerticalAlignment="Bottom" Margin="0,0,0,5"/>
+                                    <TextBlock Classes="sub" Text="%" VerticalAlignment="Bottom" Margin="0,0,0,5"
+                                               IsVisible="{Binding Telemetry.HasDraft}"/>
                                 </StackPanel>
                                 <c:SegmentBar Height="5" Lit="{Binding Telemetry.DraftLit}"/>
                             </StackPanel>
@@ -562,13 +563,18 @@
                     </StackPanel>
                 </Grid>
 
-                <ScrollViewer Name="LogScroller" Height="240" IsVisible="{Binding IsLogExpanded}" Margin="20,12,20,0"
-                              HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                              Background="{DynamicResource WellBrush}">
-                    <SelectableTextBlock Classes="mono" Text="{Binding LogText}" Padding="10,8" FontSize="12"
-                                         Foreground="{DynamicResource SoftTextBrush}" TextWrapping="NoWrap"/>
-                </ScrollViewer>
+                <Panel/>
             </DockPanel>
+        </Border>
+
+        <!-- Full server output: slides up over the Garage so the cluster keeps its size. -->
+        <Border Grid.Row="2" IsVisible="{Binding IsLogExpanded}" Background="{DynamicResource TopBarBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="20,10,20,8">
+            <ScrollViewer Name="LogScroller" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                          Background="{DynamicResource WellBrush}">
+                <SelectableTextBlock Classes="mono" Text="{Binding LogText}" Padding="10,8" FontSize="12"
+                                     Foreground="{DynamicResource SoftTextBrush}" TextWrapping="NoWrap"/>
+            </ScrollViewer>
         </Border>
 
         <!-- ================= Tune sheet (slides over the right side) ================= -->
@@ -610,11 +616,11 @@
                             Classes.over="{Binding EditorFitOver}" BorderThickness="1" CornerRadius="9"
                             Padding="12,8" Margin="0,12,0,0">
                         <StackPanel Spacing="6">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <TextBlock Text="{Binding EditorFitText}" FontWeight="SemiBold" FontSize="13"/>
-                                <TextBlock Text="{Binding EditorFitDetail}" FontSize="12" Foreground="{DynamicResource SoftTextBrush}"
-                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                            </StackPanel>
+                            <TextBlock FontSize="13" TextWrapping="Wrap">
+                                <Run Text="{Binding EditorFitText}" FontWeight="SemiBold"/>
+                                <Run Text="  "/>
+                                <Run Text="{Binding EditorFitDetail}" FontSize="12" Foreground="{DynamicResource SoftTextBrush}"/>
+                            </TextBlock>
                             <c:FitBar Height="6" Weights="{Binding EditorFitWeights}" Cache="{Binding EditorFitCache}"
                                       Capacity="{Binding EditorFitCapacity}"/>
                         </StackPanel>

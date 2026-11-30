@@ -71,16 +71,44 @@ and press F5. On Linux/macOS `dotnet run` (or your IDE of choice) is all you nee
 
 - On startup it loads `llama-models.json` (next to the built binary, in
   `AppContext.BaseDirectory`) and scans the **models folder** for `*.gguf` files.
-- Any `.gguf` on disk with no profile yet is added with an **UNCONFIGURED** badge.
-  Open it, fill in settings, and **Save** before it can load.
+- Every profile is a tile in the **Garage** along the bottom: family, quantisation,
+  context size and a bar showing whether it fits on your GPU. The bar is an
+  **estimate** (file size plus the KV cache for the profile's context, read from the
+  GGUF header) until the profile has run; after that it shows the memory actually
+  used. Filter by *Fits the card* or *Needs setup*, or search.
+- Any `.gguf` on disk with no profile yet gets a dashed **Set up this model** tile.
 - Profiles whose `.gguf` isn't in the models folder stay in `llama-models.json` but
-  are **hidden** from the list (the log says how many). Download the file and press
-  **Rescan**, and the profile appears ready to load.
-- **Load Model** stops any running server and starts `llama-server` with the
-  arguments built from the selected profile. Output streams into the server output
-  panel; **Copy** puts all of it on the clipboard.
-- A profile's options sit under the collapsed **Model settings** arrow (its header
-  shows alias, context, GPU layers and host:port); expand it to edit them.
+  are **hidden** (the log says how many). Download the file and press
+  **Rescan models**, and the profile appears ready to load.
+- **Quick tune** on the right edits the common settings (context, KV cache type, GPU
+  layers, thinking level, speculative decoding). **Open full tune sheet** slides in
+  every flag, grouped into sections, with a memory estimate and the exact
+  `llama-server` command line (with a Copy button).
+- The round **Load** button in the middle of the cluster starts `llama-server` with
+  the selected profile, saving any unsaved edits first. It becomes **Stop** while that
+  profile runs, and **Switch** when another one is selected.
+- The **Server output** bar at the bottom shows the latest line; click it to open the
+  full log over the Garage. **Copy log** puts all of it on the clipboard.
+
+### Live gauges
+
+While the server runs, the cluster shows what it is doing right now:
+
+| Gauge | Source | Updates |
+|---|---|---|
+| Generation tok/s (centre, with a 60-second trace and your best for the profile) | token counts from llama-server's `/slots` endpoint, then its own end-of-request figure | every 0.5 s (set in Setup) |
+| Prompt reading tok/s (left) | prompt tokens read so far, from `/slots` | every 0.5 s |
+| GPU load (right) and VRAM in use | `nvidia-smi` | about every second |
+| Context filled | tokens in the server's context, from `/slots` | every 0.5 s |
+| GPU temperature, board power | `nvidia-smi` | about every second |
+| Draft accepted | llama-server's "draft acceptance" log line | when each request finishes |
+
+Between requests the needles drop to zero and the last request's figures stay in
+grey. `/slots` is on by default in llama-server; if it is turned off (`--no-slots`)
+the speeds appear when each request finishes. The GPU gauges need an NVIDIA card;
+VRAM is the whole card's usage, desktop and browser included. Best speeds and
+measured memory are kept in `run-history.json` next to the config (clear it in Setup).
+
 - Whenever the config changes, the app also (re)writes the native
   `config.ini` preset — see below.
 
@@ -172,7 +200,7 @@ Profiles that point at the **same** `.gguf` with different context/KV settings
 | 7 | Native llama-server `config.ini` | `Services/PresetIniService.cs` |
 | 9 | OpenCode sync (model, MCP, LSP) | `Services/OpenCodeSyncService.cs` |
 | 10 | Claude Code sync (model, context window) | `Services/ClaudeCodeSyncService.cs` |
-| 8 | Modern look + scan-for-new + gate load until configured | dark theme + `UNCONFIGURED` badge + `CanLoad()` |
+| 8 | Modern look + scan-for-new | instrument-cluster theme, live gauges (`Controls/`, `ViewModels/TelemetryViewModel.cs`), Garage tiles with *Set up this model* |
 
 ## Notes
 
@@ -218,10 +246,11 @@ your llama.cpp working directory) so `llama-server --models-preset` finds it.
 
 ## OpenCode agent tools (MCP servers + LSP)
 
-The **OpenCode agent tools** panel at the top of the main window sets OpenCode up for C#/.NET work.
-Selections are written to `opencode.json` on **Launch** (in the same confirmed write as
+The **Agent tools** list on the left of the main window sets OpenCode up for C#/.NET work.
+Selections are written to `opencode.json` on **Load** (in the same confirmed write as
 the model switch; the confirmation lists exactly what will be enabled) or immediately with
-**Apply to opencode.json**. Restart OpenCode afterwards; it only reads config at startup.
+**Apply tools to opencode.json now**. *Skip all permission prompts* (YOLO-DANGEROUS) is in
+**⚙ Setup** under OpenCode. Restart OpenCode afterwards; it only reads config at startup.
 
 - **LSP.** OpenCode disables every LSP server when its config has no `lsp` key. Checking
   *Enable LSP* writes `"lsp": {}`, which turns the built-in servers on, including C#
@@ -301,6 +330,13 @@ Actions release flow are documented in **[PACKAGING.md](PACKAGING.md)**. The
 See **[CONTRIBUTING.md](CONTRIBUTING.md)**. In short: keep
 `LlamaServerLauncher.BuildArguments` and `PresetIniService` in sync when adding
 fields, and open focused PRs.
+
+## Fonts
+
+The interface uses [Saira](https://github.com/Omnibus-Type/Saira) and
+[IBM Plex Mono](https://github.com/IBM/plex), both under the SIL Open Font License 1.1.
+They are embedded in the app; the licences are in `Assets/Fonts` and are copied next to
+the app as `licenses/`.
 
 ## License
 
