@@ -1,0 +1,34 @@
+name: ui-preview
+
+# Temporary: screenshots of the 2.2 UI with a fake llama-server and nvidia-smi.
+on:
+  push:
+    branches: [ ui-2.2 ]
+
+permissions:
+  contents: write
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb xdotool imagemagick libice6 libsm6 fontconfig
+      - name: Build
+        run: dotnet build -c Release
+      - name: Fake environment
+        run: python3 .ci-preview/setup.py bin/Release/net8.0
+      - name: Screenshots
+        run: bash .ci-preview/run.sh bin/Release/net8.0 "$RUNNER_TEMP/shots"
+      - name: Publish screenshots to the ui-2.2-shots branch
+        run: |
+          cd "$RUNNER_TEMP/shots"
+          git init -q
+          git checkout -q -b ui-2.2-shots
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "shots ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" ui-2.2-shots

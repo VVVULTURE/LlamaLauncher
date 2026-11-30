@@ -194,6 +194,8 @@ public sealed partial class MainViewModel : ObservableObject
             McpServers.Add(new McpOption(def, enabledIds.Contains(def.Id)));
 
         ScanAndMerge();
+        // Start with a profile selected so the cluster and Quick tune have something to show.
+        SelectedModel ??= Models.FirstOrDefault(m => m.IsConfigured) ?? Models.FirstOrDefault();
         StartTelemetry();
         UpdateService.CleanupAfterUpgrade();
         AppendLog($"LlamaLauncher {VersionText}");
