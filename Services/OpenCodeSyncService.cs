@@ -112,6 +112,12 @@ public sealed class OpenCodeSyncService
             if (limit["output"] is null)
                 limit["output"] = DefaultOutput(context);
 
+            // Several profiles can share one alias (e.g. 128K and 256K variants of a model),
+            // and OpenCode shows this name in its UI, so it must follow the profile just
+            // launched; otherwise it keeps naming whichever profile created the entry.
+            if (!string.IsNullOrWhiteSpace(displayName))
+                model["name"] = displayName;
+
             ApplyVision(model, vision);
 
             foundProvider ??= provider.Key;
