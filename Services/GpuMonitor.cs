@@ -28,7 +28,7 @@ public sealed class GpuMonitor : IDisposable
 
     private Process? _process;
     private int _gpuIndex;
-    private int _intervalMs = 1000;
+    private int _intervalMs = 1000; // passed to nvidia-smi as -lms on every (re)start
     private bool _disposed;
 
     /// <summary>Raised for each sample, on a background thread.</summary>
@@ -131,7 +131,13 @@ public sealed class GpuMonitor : IDisposable
         if (p is null) return;
         try
         {
-            if (!p.HasExited) p.Kill();
+            if (!p.HasExited)
+            {
+                // Whole tree, and wait briefly, so a restart never leaves a second
+                // nvidia-smi streaming in the background.
+                p.Kill(entireProcessTree: true);
+                p.WaitForExit(2000);
+            }
         }
         catch (Exception)
         {

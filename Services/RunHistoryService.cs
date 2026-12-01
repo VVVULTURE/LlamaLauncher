@@ -60,6 +60,12 @@ public sealed class RunHistoryService
         Save();
     }
 
+    /// <summary>Forgets a deleted profile so its stats don't linger (or reattach to a later profile of the same name).</summary>
+    public void Delete(string profile)
+    {
+        if (_stats.Remove(profile)) Save();
+    }
+
     public void Clear()
     {
         _stats.Clear();
@@ -70,9 +76,7 @@ public sealed class RunHistoryService
     {
         try
         {
-            var dir = Path.GetDirectoryName(_path);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(_path, JsonSerializer.Serialize(_stats, Options));
+            AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(_stats, Options));
         }
         catch (Exception)
         {

@@ -108,7 +108,11 @@ public sealed class ModelConfigViewModel : ObservableObject
     public string ChatTemplateKwargs
     {
         get => _chatTemplateKwargs;
-        set { SetEdit(ref _chatTemplateKwargs, value); OnPropertyChanged(nameof(ThinkingIndex)); }
+        set
+        {
+            // ThinkingIndex is derived from this field; raise it only on a real change.
+            if (SetEdit(ref _chatTemplateKwargs, value)) OnPropertyChanged(nameof(ThinkingIndex));
+        }
     }
 
     // --- Thinking-level convenience: a friendly picker that writes ChatTemplateKwargs. ---
@@ -394,15 +398,15 @@ public sealed class ModelConfigViewModel : ObservableObject
     };
 
     /// <summary>Set a field and, if it changed, flag the VM dirty.</summary>
-    private void SetEdit<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    private bool SetEdit<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {
-        if (SetProperty(ref field, value, name))
-        {
-            IsDirty = true;
-            if (name is nameof(Alias) or nameof(ContextSize) or nameof(GpuLayers)
-                or nameof(Host) or nameof(Port))
-                OnPropertyChanged(nameof(Summary));
-            foreach (var derived in DerivedNames) OnPropertyChanged(derived);
-        }
+        if (!SetProperty(ref field, value, name)) return false;
+
+        IsDirty = true;
+        if (name is nameof(Alias) or nameof(ContextSize) or nameof(GpuLayers)
+            or nameof(Host) or nameof(Port))
+            OnPropertyChanged(nameof(Summary));
+        foreach (var derived in DerivedNames) OnPropertyChanged(derived);
+        return true;
     }
 }

@@ -19,7 +19,8 @@ public sealed record ServerCapabilities(bool HasLoadMode, bool HasMmapPlusMlock)
     /// <summary>A build from before --load-mode (or one that couldn't be checked).</summary>
     public static readonly ServerCapabilities Legacy = new(false, false);
 
-    private static readonly ConcurrentDictionary<string, ServerCapabilities> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, (ServerCapabilities Caps, string? Warning)> Cache =
+        new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Reads the capabilities from <c>llama-server --help</c> output.</summary>
     public static ServerCapabilities FromHelpText(string help)
@@ -28,21 +29,36 @@ public sealed record ServerCapabilities(bool HasLoadMode, bool HasMmapPlusMlock)
         return new ServerCapabilities(hasLoadMode, hasLoadMode && help.Contains("mmap+mlock", StringComparison.Ordinal));
     }
 
+    /// <summary>True when <paramref name="help"/> is recognisably llama-server's own help text.</summary>
+    public static bool LooksLikeServerHelp(string help)
+        => help.Contains("--model", StringComparison.Ordinal) && help.Contains("--port", StringComparison.Ordinal);
+
+    /// <inheritdoc cref="Detect(string?, out string?)"/>
+    public static ServerCapabilities Detect(string? serverExePath) => Detect(serverExePath, out _);
+
     /// <summary>
     /// Runs <c>llama-server --help</c> once per executable (re-checked when the file
-    /// changes) and caches the answer. Falls back to <see cref="Legacy"/> if it can't run.
+    /// changes) and caches the answer. Falls back to <see cref="Legacy"/> if it can't run;
+    /// <paramref name="warning"/> then says why, so a broken or wrong executable is
+    /// reported instead of silently producing older flag forms.
     /// </summary>
-    public static ServerCapabilities Detect(string? serverExePath)
+    public static ServerCapabilities Detect(string? serverExePath, out string? warning)
     {
+        warning = null;
         if (string.IsNullOrWhiteSpace(serverExePath) || !File.Exists(serverExePath))
             return Legacy;
 
         var key = serverExePath + "|" + File.GetLastWriteTimeUtc(serverExePath).Ticks;
-        return Cache.GetOrAdd(key, _ => Probe(serverExePath));
+        // Failures are cached too: the probe can take up to 15 s and runs on the UI thread
+        // from the preview and INI writer. Replacing the exe changes the key and re-probes.
+        var (caps, cachedWarning) = Cache.GetOrAdd(key, _ => Probe(serverExePath));
+        warning = cachedWarning;
+        return caps;
     }
 
-    private static ServerCapabilities Probe(string serverExePath)
+    private static (ServerCapabilities Caps, string? Warning) Probe(string serverExePath)
     {
+        const string fallback = " Assuming an older build (--no-mmap/--mlock flag forms).";
         try
         {
             var psi = new ProcessStartInfo(serverExePath)
@@ -56,7 +72,8 @@ public sealed record ServerCapabilities(bool HasLoadMode, bool HasMmapPlusMlock)
             psi.ArgumentList.Add("--help");
 
             using var proc = Process.Start(psi);
-            if (proc is null) return Legacy;
+            if (proc is null)
+                return (Legacy, $"Could not run \"{serverExePath} --help\".{fallback}");
 
             // Read both streams concurrently so a full pipe can't stall the process.
             var stdout = proc.StandardOutput.ReadToEndAsync();
@@ -64,13 +81,22 @@ public sealed record ServerCapabilities(bool HasLoadMode, bool HasMmapPlusMlock)
             if (!proc.WaitForExit(15_000))
             {
                 try { proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-                return Legacy;
+                return (Legacy, $"\"{serverExePath} --help\" did not finish within 15 s.{fallback}");
             }
-            return FromHelpText(stdout.Result + "\n" + stderr.Result);
+
+            var help = stdout.Result + "\n" + stderr.Result;
+            if (!LooksLikeServerHelp(help))
+            {
+                return (Legacy,
+                    $"\"{Path.GetFileName(serverExePath)} --help\" exited with code {proc.ExitCode} and did not print " +
+                    $"llama-server's options; check the llama-server path (missing DLLs or the wrong program?).{fallback}");
+            }
+
+            return (FromHelpText(help), null);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
-            return Legacy;
+            return (Legacy, $"Could not run \"{serverExePath} --help\": {ex.Message}.{fallback}");
         }
     }
 
