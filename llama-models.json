@@ -661,12 +661,12 @@
       "SpeculativeEnabled": false,
       "SpecType": "",
       "SpecDraftNMax": 0,
-      "CacheTypeK": "q8_0",
-      "CacheTypeV": "q8_0",
+      "CacheTypeK": "q4_0",
+      "CacheTypeV": "q4_0",
       "KvUnified": false,
       "Parallel": 1,
       "BatchSize": 4096,
-      "UBatchSize": 2048,
+      "UBatchSize": 1024,
       "Threads": 12,
       "ThreadsBatch": 0,
       "ThreadsHttp": 0,
@@ -684,7 +684,7 @@
       "TopK": 0,
       "MinP": 0.0,
       "PresencePenalty": 0.0,
-      "ExtraArgs": "--override-tensor \"blk\\.([0-5]|1[7-9]|2[0-3])\\.ffn_.*_exps\\.=CPU\" --mmproj \"{models}/mmproj-Inkling-2-Mini-Q8_0.gguf\" --no-mmproj-offload"
+      "ExtraArgs": "--override-tensor \"blk\\.([0-4]|19|2[0-3])\\.ffn_.*_exps\\.=CPU\" --mmproj \"{models}/mmproj-Inkling-2-Mini-Q8_0.gguf\" --no-mmproj-offload"
     }
   }
 }
