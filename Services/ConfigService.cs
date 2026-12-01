@@ -70,37 +70,95 @@ public sealed class ConfigService
         }
     }
 
+    /// <summary>Path of the previous config, kept by every <see cref="Save"/>.</summary>
+    public string BackupPath => ConfigPath + ".bak";
+
+    /// <summary>
+    /// Set by <see cref="Load"/> when the config couldn't be read as-is (what happened and
+    /// what was done about it), so the app can say so instead of starting over silently.
+    /// Null after a clean load.
+    /// </summary>
+    public string? LoadWarning { get; private set; }
+
     public AppConfig Load()
     {
-        try
+        LoadWarning = null;
+        if (!File.Exists(ConfigPath))
+            return new AppConfig();
+
+        if (TryRead(ConfigPath, out var cfg, out var error))
+            return cfg;
+
+        // The file is there but unreadable. Keep a copy before anything can overwrite it,
+        // then fall back to the backup from the last good save if there is one.
+        var preserved = PreserveUnreadable();
+        var kept = preserved is null
+            ? "The file could not be copied aside, so it may be replaced on the next save."
+            : $"The unreadable file was kept as {preserved}.";
+
+        if (File.Exists(BackupPath) && TryRead(BackupPath, out var backup, out _))
         {
-            if (File.Exists(ConfigPath))
-            {
-                var json = File.ReadAllText(ConfigPath);
-                var cfg = JsonSerializer.Deserialize<AppConfig>(json, Options);
-                if (cfg is not null)
-                {
-                    cfg.Models ??= new Dictionary<string, ModelConfig>();
-                    return cfg;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            // A corrupt or unreadable file should not crash the app; start clean.
-            Debug.WriteLine($"Config load failed: {ex.Message}");
+            LoadWarning = $"Config could not be read ({error}). Restored profiles from {BackupPath}. {kept}";
+            Debug.WriteLine(LoadWarning);
+            return backup;
         }
 
+        LoadWarning = $"Config could not be read ({error}) and no usable backup was found; starting with an empty config. {kept}";
+        Debug.WriteLine(LoadWarning);
         return new AppConfig();
     }
 
+    /// <summary>
+    /// Writes the config crash-safely (temp file + rename), keeping the previous version
+    /// as <see cref="BackupPath"/>.
+    /// </summary>
     public void Save(AppConfig config)
     {
         var json = JsonSerializer.Serialize(config, Options);
-        var dir = Path.GetDirectoryName(ConfigPath);
-        if (!string.IsNullOrEmpty(dir))
-            Directory.CreateDirectory(dir);
-        File.WriteAllText(ConfigPath, json);
+        AtomicFile.WriteAllText(ConfigPath, json, BackupPath);
+    }
+
+    private static bool TryRead(string path, out AppConfig config, out string error)
+    {
+        config = null!;
+        error = string.Empty;
+        try
+        {
+            var json = File.ReadAllText(path);
+            var cfg = JsonSerializer.Deserialize<AppConfig>(json, Options);
+            if (cfg is null)
+            {
+                error = "file is empty or null";
+                return false;
+            }
+
+            cfg.Models ??= new Dictionary<string, ModelConfig>();
+            config = cfg;
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>Copies the unreadable config to a timestamped name; returns that path, or null if it failed.</summary>
+    private string? PreserveUnreadable()
+    {
+        try
+        {
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            var dir = Path.GetDirectoryName(ConfigPath) ?? string.Empty;
+            var name = Path.GetFileNameWithoutExtension(ConfigPath);
+            var target = Path.Combine(dir, $"{name}.unreadable-{stamp}.json");
+            File.Copy(ConfigPath, target, overwrite: true);
+            return target;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static bool IsWritable(string dir)

@@ -40,7 +40,7 @@ public sealed partial class MainViewModel : ObservableObject
         RescanCommand = new RelayCommand(_ => RescanAndSavePaths());
         DuplicateCommand = new RelayCommand(_ => DuplicateProfile(), _ => _selectedModel is not null);
         DeleteProfileCommand = new RelayCommand(_ => DeleteProfile(), _ => _selectedModel is not null);
-        ClearLogCommand = new RelayCommand(_ => { _logText = string.Empty; OnPropertyChanged(nameof(LogText)); });
+        ClearLogCommand = new RelayCommand(_ => ClearLog());
         WriteIniCommand = new RelayCommand(_ => WriteIni(announce: true));
         ApplyOpenCodeFeaturesCommand = new RelayCommand(_ => ApplyOpenCodeFeatures());
         ApplyClaudeCodeCommand = new RelayCommand(_ => ApplyClaudeCode(), _ => CanApplyClaudeCode());
@@ -166,8 +166,20 @@ public sealed partial class MainViewModel : ObservableObject
     private string _serverStatus = "Idle";
     public string ServerStatus { get => _serverStatus; set => SetProperty(ref _serverStatus, value); }
 
-    private string _logText = string.Empty;
-    public string LogText => _logText;
+    // Server output is kept to a bounded window: a long session would otherwise grow the
+    // log (and the string rebuilt for the text box) without limit.
+    private const int MaxLogLines = 2000;
+    private const int MaxLogChars = 256 * 1024;
+    private const int MaxLogLineChars = 16 * 1024;
+    private const string LogTrimmedNote = "[earlier output trimmed]";
+
+    private readonly Queue<string> _logLines = new();
+    private int _logChars;
+    private bool _logTrimmed;
+    private string? _logTextCache = string.Empty;
+    private bool _logChangePending;
+
+    public string LogText => _logTextCache ??= BuildLogText();
 
     // ---- Lifecycle ---------------------------------------------------------
     public void Initialize()
@@ -200,6 +212,8 @@ public sealed partial class MainViewModel : ObservableObject
         UpdateService.CleanupAfterUpgrade();
         AppendLog($"LlamaLauncher {VersionText}");
         AppendLog($"Config: {_configService.ConfigPath}");
+        if (_configService.LoadWarning is { } loadWarning)
+            AppendLog("WARNING: " + loadWarning);
         AppendLog($"Loaded {Models.Count} profile(s){HiddenNote}; models folder: {ModelsFolder}.");
         WriteIni(announce: true);
     }
@@ -248,7 +262,15 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Persists the JSON config and, when enabled, rewrites the native llama-server INI preset.</summary>
     private void SaveConfig()
     {
-        _configService.Save(_config);
+        try
+        {
+            _configService.Save(_config);
+        }
+        catch (Exception ex)
+        {
+            // A locked or full disk must not crash the app (several callers are async void).
+            AppendLog($"Could not save settings to {_configService.ConfigPath}: {ex.Message}");
+        }
         WriteIni(announce: false);
     }
 
@@ -256,6 +278,8 @@ public sealed partial class MainViewModel : ObservableObject
         => string.IsNullOrWhiteSpace(PresetIniPath)
             ? Path.Combine(_configService.DataDirectory, "config.ini")
             : PresetIniPath.Trim();
+
+    private string _lastIniWarnings = string.Empty;
 
     private void WriteIni(bool announce)
     {
@@ -267,6 +291,15 @@ public sealed partial class MainViewModel : ObservableObject
             var count = _presetIni.Write(_config, path);
             if (announce)
                 AppendLog($"Wrote llama-server preset ({count} model(s)): {path}");
+
+            // The INI is rewritten on every save; repeat its warnings only when they change.
+            var warnings = string.Join("\n", _presetIni.Warnings);
+            if (warnings.Length > 0 && (announce || !string.Equals(warnings, _lastIniWarnings, StringComparison.Ordinal)))
+            {
+                foreach (var w in _presetIni.Warnings)
+                    AppendLog("Preset: " + w);
+            }
+            _lastIniWarnings = warnings;
         }
         catch (Exception ex)
         {
@@ -520,13 +553,21 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        PersistSettings();
-        var proceed = ConfirmConfigSync is null ||
-                      await ConfirmConfigSync(ClaudeCodePath, DescribeClaudeCode(cfg));
-        if (proceed)
-            SyncClaudeCodeFor(cfg);
-        else
-            AppendLog("Claude Code: update skipped (declined).");
+        try
+        {
+            PersistSettings();
+            var proceed = ConfirmConfigSync is null ||
+                          await ConfirmConfigSync(ClaudeCodePath, DescribeClaudeCode(cfg));
+            if (proceed)
+                SyncClaudeCodeFor(cfg);
+            else
+                AppendLog("Claude Code: update skipped (declined).");
+        }
+        catch (Exception ex)
+        {
+            // async void: an escaping exception would end the process.
+            AppendLog($"Claude Code: update failed: {ex.Message}");
+        }
     }
 
     /// <summary>Removes the local-model settings so Claude Code uses Anthropic again.</summary>
@@ -542,23 +583,25 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (Editor is null || _selectedModel is null) return;
 
-        // Quick tune and the tune sheet edit the profile; Load keeps those edits.
-        if (!Editor.IsConfigured || Editor.IsDirty)
-        {
-            Save();
-            if (Editor is null || _selectedModel is null) return;
-        }
-
-        if (!_config.Models.TryGetValue(_selectedModel.ProfileName, out var cfg))
-            return;
-
-        PersistSettings();
-
+        var started = false;
         try
         {
+            // Quick tune and the tune sheet edit the profile; Load keeps those edits.
+            if (!Editor.IsConfigured || Editor.IsDirty)
+            {
+                Save();
+                if (Editor is null || _selectedModel is null) return;
+            }
+
+            if (!_config.Models.TryGetValue(_selectedModel.ProfileName, out var cfg))
+                return;
+
+            PersistSettings();
+
             ServerStatus = $"Starting {cfg.ProfileName}...";
             AppendLog($"Launching \"{cfg.ProfileName}\" ({cfg.FileName}) ...");
             _launcher.Start(ServerPath, cfg, ModelsFolder);
+            started = true;
             ServerStatus = $"Running: {cfg.ProfileName}";
             _runningProfile = cfg.ProfileName;
             Telemetry.OnServerStarted(cfg.Clone());
@@ -608,13 +651,18 @@ public sealed partial class MainViewModel : ObservableObject
                 }
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!started)
         {
             ServerStatus = "Error";
             AppendLog($"Failed to start server: {ex.Message}");
             _runningProfile = null;
             Telemetry.OnServerStopped();
             OnRunningProfileChanged();
+        }
+        catch (Exception ex)
+        {
+            // The server is up; only the agent config sync afterwards went wrong.
+            AppendLog($"Agent config sync failed: {ex.Message}");
         }
 
         RaiseCommands();
@@ -653,6 +701,7 @@ public sealed partial class MainViewModel : ObservableObject
         var key = _selectedModel.ProfileName;
         if (_config.Models.Remove(key))
         {
+            _history?.Delete(key);
             SaveConfig();
             // If the file is still on disk with no remaining profile, scan re-adds a NEW one.
             ScanAndMerge();
@@ -700,11 +749,59 @@ public sealed partial class MainViewModel : ObservableObject
         RestoreClaudeCodeCommand.RaiseCanExecuteChanged();
     }
 
+    /// <summary>
+    /// For the view's async void event handlers (clipboard, file pickers): logs a failure
+    /// instead of letting it escape, which would end the process.
+    /// </summary>
+    public void ReportUiError(string action, Exception ex)
+        => AppendLog($"{action} failed: {ex.Message}");
+
     private void AppendLog(string line)
     {
-        _logText = _logText.Length == 0 ? line : _logText + "\n" + line;
-        OnPropertyChanged(nameof(LogText));
+        if (line.Length > MaxLogLineChars)
+            line = line[..MaxLogLineChars] + " [line truncated]";
+
+        _logLines.Enqueue(line);
+        _logChars += line.Length + 1;
+        while (_logLines.Count > MaxLogLines || _logChars > MaxLogChars)
+        {
+            _logChars -= _logLines.Dequeue().Length + 1;
+            _logTrimmed = true;
+        }
+
+        _logTextCache = null;
+        RaiseLogChanged();
         if (!string.IsNullOrWhiteSpace(line)) LastLogLine = line.Trim();
+    }
+
+    private void ClearLog()
+    {
+        _logLines.Clear();
+        _logChars = 0;
+        _logTrimmed = false;
+        _logTextCache = string.Empty;
+        RaiseLogChanged();
+    }
+
+    private string BuildLogText()
+    {
+        var text = string.Join("\n", _logLines);
+        return _logTrimmed ? LogTrimmedNote + "\n" + text : text;
+    }
+
+    /// <summary>
+    /// Coalesces LogText notifications: a burst of server output (hundreds of lines while
+    /// a model loads) re-renders the log once per dispatcher pass, not once per line.
+    /// </summary>
+    private void RaiseLogChanged()
+    {
+        if (_logChangePending) return;
+        _logChangePending = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _logChangePending = false;
+            OnPropertyChanged(nameof(LogText));
+        }, DispatcherPriority.Background);
     }
 
     private static void Dispatch(Action action)

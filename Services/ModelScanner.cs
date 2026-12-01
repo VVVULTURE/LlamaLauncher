@@ -15,9 +15,14 @@ public sealed class ModelScanner
             .Select(Path.GetFileName)
             .Where(name => !string.IsNullOrEmpty(name))
             .Select(name => name!)
-            // Skip vision projectors; they are not loadable base models.
-            .Where(name => !name.StartsWith("mmproj", StringComparison.OrdinalIgnoreCase))
+            // Skip vision projectors; they are not loadable base models. Most are named
+            // "mmproj-<model>.gguf", but some repos use "<model>-mmproj-f16.gguf".
+            .Where(name => !IsMmProj(name))
             .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
+
+    /// <summary>True for a vision projector file name (contains "mmproj" anywhere, any case).</summary>
+    public static bool IsMmProj(string fileName)
+        => fileName.Contains("mmproj", StringComparison.OrdinalIgnoreCase);
 }

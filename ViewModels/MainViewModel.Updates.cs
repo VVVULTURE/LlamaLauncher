@@ -130,6 +130,12 @@ public sealed partial class MainViewModel
             AppendLog(result.Message);
             ShowUpdate(result);
         }
+        catch (Exception ex)
+        {
+            // Callers fire-and-forget this (startup and the Setup button), so nothing may escape.
+            AppendLog($"Update check failed: {ex.Message}");
+            if (manual) UpdateCheckStatus = $"Update check failed: {ex.Message}";
+        }
         finally
         {
             UpdateBusy = false;

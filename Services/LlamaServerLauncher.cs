@@ -39,23 +39,26 @@ public sealed class LlamaServerLauncher
             sb.Append(' ');
         }
 
-        Add($"--model \"{modelPath}\"");
+        // Every free-text value goes through QuoteArg: a space or quote in a path, alias or
+        // host must stay inside its own argument instead of corrupting the command line.
+        Add($"--model {QuoteArg(modelPath)}");
         Add($"-ngl {cfg.GpuLayers}");
         if (cfg.NCpuMoe > 0) Add($"--n-cpu-moe {cfg.NCpuMoe.ToString(Ci)}");
         if (cfg.FlashAttention) Add("-fa on");
         Add($"-c {cfg.ContextSize}");
-        if (!string.IsNullOrWhiteSpace(cfg.Alias)) Add($"--alias {cfg.Alias}");
-        Add($"--host {cfg.Host}");
+        if (!string.IsNullOrWhiteSpace(cfg.Alias)) Add($"--alias {QuoteArg(cfg.Alias.Trim())}");
+        // A blank host would make "--port" the host's value; leave it to llama-server's default.
+        if (!string.IsNullOrWhiteSpace(cfg.Host)) Add($"--host {QuoteArg(cfg.Host.Trim())}");
         Add($"--port {cfg.Port.ToString(Ci)}");
 
         if (cfg.SpeculativeEnabled && !string.IsNullOrWhiteSpace(cfg.SpecType))
         {
-            Add($"--spec-type {cfg.SpecType}");
+            Add($"--spec-type {QuoteArg(cfg.SpecType.Trim())}");
             Add($"--spec-draft-n-max {cfg.SpecDraftNMax.ToString(Ci)}");
         }
 
-        if (!string.IsNullOrWhiteSpace(cfg.CacheTypeK)) Add($"--cache-type-k {cfg.CacheTypeK}");
-        if (!string.IsNullOrWhiteSpace(cfg.CacheTypeV)) Add($"--cache-type-v {cfg.CacheTypeV}");
+        if (!string.IsNullOrWhiteSpace(cfg.CacheTypeK)) Add($"--cache-type-k {QuoteArg(cfg.CacheTypeK.Trim())}");
+        if (!string.IsNullOrWhiteSpace(cfg.CacheTypeV)) Add($"--cache-type-v {QuoteArg(cfg.CacheTypeV.Trim())}");
         if (cfg.KvUnified) Add("--kv-unified");
 
         // Integer perf flags: 0 means "omit — use llama-server's own default".
@@ -106,7 +109,7 @@ public sealed class LlamaServerLauncher
     /// Needed for values with spaces or embedded quotes, e.g. a JSON
     /// --chat-template-kwargs payload like {"reasoning_effort":"high"}.
     /// </summary>
-    private static string QuoteArg(string value)
+    internal static string QuoteArg(string value)
     {
         if (value.Length > 0 && value.IndexOfAny(new[] { ' ', '\t', '"' }) < 0)
             return value;
@@ -144,7 +147,8 @@ public sealed class LlamaServerLauncher
         if (!File.Exists(serverExePath))
             throw new FileNotFoundException($"llama-server.exe not found at: {serverExePath}");
 
-        var args = BuildArguments(cfg, modelsFolder, ServerCapabilities.Detect(serverExePath));
+        var caps = ServerCapabilities.Detect(serverExePath, out var capsWarning);
+        var args = BuildArguments(cfg, modelsFolder, caps);
 
         var psi = new ProcessStartInfo
         {
@@ -171,7 +175,8 @@ public sealed class LlamaServerLauncher
         process.BeginErrorReadLine();
         _process = process;
 
-        OutputReceived?.Invoke($"> \"{serverExePath}\" {args}");
+        OutputReceived?.Invoke($"> {QuoteArg(serverExePath)} {args}");
+        if (capsWarning is not null) OutputReceived?.Invoke("WARNING: " + capsWarning);
         ExtraArgs.Expand(cfg.ExtraArgs, modelsFolder, out var note);
         if (note is not null) OutputReceived?.Invoke("NOTE: " + note);
     }

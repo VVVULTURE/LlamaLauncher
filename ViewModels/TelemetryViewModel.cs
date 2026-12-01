@@ -36,6 +36,8 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
     private readonly GpuMonitor _gpu = new();
     private readonly DispatcherTimer _pollTimer;
     private readonly DispatcherTimer _clockTimer;
+    // Monotonic time base for poll deltas and prompt durations only (always differences of
+    // two readings), so it doesn't need resetting per run; wall-clock text uses _startedUtc.
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private CancellationTokenSource _cancel = new();
 
@@ -77,7 +79,7 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
     public TelemetryViewModel()
     {
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        _pollTimer.Tick += async (_, _) => await PollAsync();
+        _pollTimer.Tick += OnPollTick;
 
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _clockTimer.Tick += (_, _) => OnClockTick();
@@ -117,8 +119,7 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
 
     public void OnServerStarted(ModelConfig cfg)
     {
-        _cancel.Cancel();
-        _cancel = new CancellationTokenSource();
+        ResetCancellation();
 
         _cfg = cfg;
         _startedUtc = DateTime.UtcNow;
@@ -206,6 +207,35 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
     }
 
     // ---- Polling --------------------------------------------------------------
+
+    /// <summary>
+    /// Timer entry point. It is async void by necessity (an event handler), so nothing may
+    /// escape it: an exception here would be unobserved and take the process down.
+    /// </summary>
+    private async void OnPollTick(object? sender, EventArgs e)
+    {
+        try
+        {
+            await PollAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // Server stopped or restarted mid-poll.
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Telemetry poll failed: {ex}");
+        }
+    }
+
+    /// <summary>Cancels in-flight polls and starts a fresh token, disposing the old source.</summary>
+    private void ResetCancellation()
+    {
+        var old = _cancel;
+        _cancel = new CancellationTokenSource();
+        old.Cancel();
+        old.Dispose();
+    }
 
     private async System.Threading.Tasks.Task PollAsync()
     {
@@ -690,7 +720,9 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _pollTimer.Tick -= OnPollTick;
         _cancel.Cancel();
+        _cancel.Dispose();
         _pollTimer.Stop();
         _clockTimer.Stop();
         _poller.Dispose();

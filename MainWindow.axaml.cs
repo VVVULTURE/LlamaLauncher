@@ -132,14 +132,21 @@ public partial class MainWindow : Window
     /// <summary>Copies the tune sheet's llama-server command line.</summary>
     private async void CopyCommand_Click(object? sender, RoutedEventArgs e)
     {
-        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-        if (clipboard is null || string.IsNullOrEmpty(_viewModel.CommandPreview)) return;
+        try
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard is null || string.IsNullOrEmpty(_viewModel.CommandPreview)) return;
 
-        await clipboard.SetTextAsync(_viewModel.CommandPreview);
-        if (_copyCommandButton is null) return;
-        _copyCommandButton.Content = "Copied";
-        await Task.Delay(1500);
-        _copyCommandButton.Content = "Copy command";
+            await clipboard.SetTextAsync(_viewModel.CommandPreview);
+            if (_copyCommandButton is null) return;
+            _copyCommandButton.Content = "Copied";
+            await Task.Delay(1500);
+            _copyCommandButton.Content = "Copy command";
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ReportUiError("Copy command", ex);
+        }
     }
 
     private void ScrollLogToEnd()
@@ -172,38 +179,52 @@ public partial class MainWindow : Window
     /// <summary>Copies the whole server output panel to the clipboard.</summary>
     private async void CopyLog_Click(object? sender, RoutedEventArgs e)
     {
-        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
-        if (clipboard is null) return;
+        try
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard is null) return;
 
-        await clipboard.SetTextAsync(_viewModel.LogText);
+            await clipboard.SetTextAsync(_viewModel.LogText);
 
-        // Brief confirmation on the button itself, then back to "Copy".
-        if (_copyLogButton is null) return;
-        _copyLogButton.Content = "Copied";
-        await Task.Delay(1500);
-        _copyLogButton.Content = "Copy log";
+            // Brief confirmation on the button itself, then back to "Copy".
+            if (_copyLogButton is null) return;
+            _copyLogButton.Content = "Copied";
+            await Task.Delay(1500);
+            _copyLogButton.Content = "Copy log";
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ReportUiError("Copy log", ex);
+        }
     }
 
     private async void BrowseTemplate_Click(object? sender, RoutedEventArgs e)
     {
-        if (_viewModel.Editor is null) return;
-
-        var top = TopLevel.GetTopLevel(this);
-        if (top is null) return;
-
-        var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        try
         {
-            Title = "Select a chat template (.jinja)",
-            AllowMultiple = false,
-            FileTypeFilter = new[]
-            {
-                new FilePickerFileType("Jinja template") { Patterns = new[] { "*.jinja", "*.j2", "*.txt" } },
-                new FilePickerFileType("All files") { Patterns = new[] { "*" } }
-            }
-        });
+            if (_viewModel.Editor is null) return;
 
-        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path && _viewModel.Editor is not null)
-            _viewModel.Editor.ChatTemplateFile = path;
+            var top = TopLevel.GetTopLevel(this);
+            if (top is null) return;
+
+            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Select a chat template (.jinja)",
+                AllowMultiple = false,
+                FileTypeFilter = new[]
+                {
+                    new FilePickerFileType("Jinja template") { Patterns = new[] { "*.jinja", "*.j2", "*.txt" } },
+                    new FilePickerFileType("All files") { Patterns = new[] { "*" } }
+                }
+            });
+
+            if (files.Count > 0 && files[0].TryGetLocalPath() is { } path && _viewModel.Editor is not null)
+                _viewModel.Editor.ChatTemplateFile = path;
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ReportUiError("Choosing a chat template", ex);
+        }
     }
 
     protected override void OnClosed(EventArgs e)
