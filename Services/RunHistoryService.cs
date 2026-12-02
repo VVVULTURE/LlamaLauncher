@@ -101,5 +101,7 @@ public sealed class RunHistoryService
     /// <summary>The settings that change memory use; used to decide whether a measurement still applies.</summary>
     public static string SignatureFor(Models.ModelConfig cfg)
         => string.Join('|', cfg.FileName, cfg.ContextSize, cfg.GpuLayers, cfg.CacheTypeK, cfg.CacheTypeV,
-                       cfg.NCpuMoe, cfg.Parallel, cfg.UBatchSize, cfg.BatchSize, cfg.SpeculativeEnabled, cfg.SpecType);
+                       cfg.NCpuMoe, cfg.Parallel, cfg.UBatchSize, cfg.BatchSize, cfg.SpeculativeEnabled, cfg.SpecType,
+                       // -ot overrides and --mmproj in extra args change VRAM use too.
+                       cfg.ExtraArgs?.Trim() ?? string.Empty);
 }

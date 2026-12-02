@@ -18,6 +18,12 @@ namespace LlamaLauncher.Services;
 /// <param name="SwaValueElementsPerToken">V-cache elements per token in sliding-window layers.</param>
 /// <param name="SlidingWindow">Sliding-window size in tokens, or 0 when the model has none.</param>
 /// <param name="ExpertCount">Number of experts for MoE models, otherwise 0.</param>
+/// <param name="Tensors">Every weight tensor's name and size in the file, or null if the table couldn't be read.</param>
+/// <remarks>
+/// For looped models (layers <c>loop.start</c> to <c>loop.end</c> run <c>loop.count</c> times per
+/// token, as in Inkling 2), each extra pass has its own KV cache slots, so those layers are
+/// counted once per pass in the per-token figures.
+/// </remarks>
 public sealed record GgufInfo(
     string Architecture,
     int BlockCount,
@@ -26,10 +32,14 @@ public sealed record GgufInfo(
     long SwaKeyElementsPerToken,
     long SwaValueElementsPerToken,
     int SlidingWindow,
-    int ExpertCount)
+    int ExpertCount,
+    IReadOnlyList<GgufTensor>? Tensors = null)
 {
     public bool IsMoe => ExpertCount > 1;
 }
+
+/// <summary>One weight tensor in a GGUF file and the bytes it occupies.</summary>
+public sealed record GgufTensor(string Name, long Bytes);
 
 /// <summary>Reads <see cref="GgufInfo"/> from a .gguf file's metadata, without touching the tensor data.</summary>
 public static class GgufInfoReader
@@ -90,12 +100,13 @@ public static class GgufInfoReader
             var version = br.ReadUInt32();
             if (version < 2) return null;
 
-            _ = br.ReadUInt64();            // tensor count
+            var tensorCount = br.ReadUInt64();
             var kvCount = br.ReadUInt64();  // metadata entries
 
             var scalars = new Dictionary<string, long>(StringComparer.Ordinal);
             var arrays = new Dictionary<string, long[]>(StringComparer.Ordinal);
             var architecture = string.Empty;
+            long alignment = 32;            // GGUF default when general.alignment is absent
 
             for (ulong i = 0; i < kvCount; i++)
             {
@@ -128,7 +139,8 @@ public static class GgufInfoReader
                 if (IsInteger(type))
                 {
                     var value = ReadInteger(br, type);
-                    if (IsInteresting(key)) scalars[key] = value;
+                    if (key == "general.alignment" && value > 0) alignment = value;
+                    else if (IsInteresting(key)) scalars[key] = value;
                     continue;
                 }
 
@@ -136,9 +148,63 @@ public static class GgufInfoReader
             }
 
             if (string.IsNullOrEmpty(architecture)) return null;
-            return Build(architecture, scalars, arrays);
+            var info = Build(architecture, scalars, arrays);
+            if (info is null) return null;
+
+            // The tensor table follows the metadata. It is optional for the estimate: a file
+            // whose table can't be read still gets the header-based figures.
+            var tensors = TryReadTensors(br, fs.Length, tensorCount, alignment);
+            return tensors is null ? info : info with { Tensors = tensors };
         }
         catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Reads each tensor's name and data offset and sizes it from the gap to the next
+    /// tensor (the data section is contiguous), so no per-type size table is needed.
+    /// </summary>
+    private static IReadOnlyList<GgufTensor>? TryReadTensors(BinaryReader br, long fileLength, ulong count, long alignment)
+    {
+        try
+        {
+            if (count == 0 || count > 1_000_000) return null;
+
+            var names = new string[count];
+            var offsets = new long[count];
+            for (ulong i = 0; i < count; i++)
+            {
+                names[i] = ReadString(br);
+                var dims = br.ReadUInt32();
+                if (dims > 8) return null;
+                for (var d = 0; d < dims; d++) _ = br.ReadUInt64();
+                _ = br.ReadUInt32();                       // ggml type
+                offsets[i] = checked((long)br.ReadUInt64());
+            }
+
+            var infoEnd = br.BaseStream.Position;
+            var dataStart = (infoEnd + alignment - 1) / alignment * alignment;
+            var dataLength = fileLength - dataStart;
+            if (dataLength <= 0) return null;
+
+            var order = new int[count];
+            for (var i = 0; i < order.Length; i++) order[i] = i;
+            Array.Sort(order, (a, b) => offsets[a].CompareTo(offsets[b]));
+
+            var result = new GgufTensor[count];
+            for (var k = 0; k < order.Length; k++)
+            {
+                var idx = order[k];
+                var next = k + 1 < order.Length ? offsets[order[k + 1]] : dataLength;
+                var bytes = next - offsets[idx];
+                if (bytes < 0 || offsets[idx] > dataLength) return null;
+                result[idx] = new GgufTensor(names[idx], bytes);
+            }
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or OverflowException or ArgumentException or EndOfStreamException)
         {
             return null;
         }
@@ -197,11 +263,19 @@ public static class GgufInfoReader
             }
         }
 
+        // Looped models: layers [loop.start, loop.end) run loop.count times per token, and
+        // llama.cpp gives every extra pass its own cache slots (inkling2_loop).
+        var loopStart = (int)Scalar("loop.start");
+        var loopEnd = (int)Scalar("loop.end");
+        var loopCount = (int)Scalar("loop.count");
+        var hasLoop = loopCount > 1 && loopStart >= 0 && loopStart < loopEnd && loopEnd <= blocks;
+
         long fullK = 0, fullV = 0, swaK = 0, swaV = 0;
         for (var l = 0; l < blocks; l++)
         {
-            var k = kvHeads[l] * keyLength;
-            var v = kvHeads[l] * valueLength;
+            var passes = hasLoop && l >= loopStart && l < loopEnd ? loopCount : 1;
+            var k = kvHeads[l] * keyLength * passes;
+            var v = kvHeads[l] * valueLength * passes;
             if (isSwa[l]) { swaK += k; swaV += v; }
             else { fullK += k; fullV += v; }
         }
@@ -220,7 +294,8 @@ public static class GgufInfoReader
         var name = key[(dot + 1)..];
         return name is "block_count" or "embedding_length" or "expert_count" or "full_attention_interval"
             or "attention.head_count" or "attention.head_count_kv" or "attention.key_length"
-            or "attention.value_length" or "attention.sliding_window" or "attention.sliding_window_pattern";
+            or "attention.value_length" or "attention.sliding_window" or "attention.sliding_window_pattern"
+            or "loop.start" or "loop.end" or "loop.count";
     }
 
     private static bool IsInteger(uint type) => type is 0 or 1 or 2 or 3 or 4 or 5 or 7 or 10 or 11;

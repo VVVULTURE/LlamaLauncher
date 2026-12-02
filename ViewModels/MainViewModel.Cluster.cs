@@ -379,6 +379,21 @@ public sealed partial class MainViewModel
         }
     }
 
+    /// <summary>"10 on CPU" when expert layers are kept in system RAM, by --n-cpu-moe or -ot.</summary>
+    private static string CpuExpertChip(ModelConfig cfg, GgufInfo? info)
+    {
+        if (info is null || !info.IsMoe)
+            return cfg.NCpuMoe > 0 ? $"{cfg.NCpuMoe} on CPU" : string.Empty;
+
+        var placement = TensorPlacement.For(cfg);
+        if (!placement.HasRules) return string.Empty;
+
+        var count = 0;
+        for (var l = 0; l < info.BlockCount; l++)
+            if (placement.ExpertsOnCpu(l)) count++;
+        return count > 0 ? $"{count} on CPU" : string.Empty;
+    }
+
     private (VramEstimate Estimate, double TotalGb, bool Measured) EstimateFor(ModelConfig cfg)
     {
         var info = CachedInfo(cfg.FileName);
@@ -398,7 +413,7 @@ public sealed partial class MainViewModel
         item.Family = ModelNaming.Family(cfg.FileName) + (info?.IsMoe == true ? " MoE" : string.Empty);
         item.Quant = ModelNaming.Quant(cfg.FileName);
         item.ContextLabel = ModelNaming.ContextLabel(cfg.ContextSize);
-        item.ExtraChip = cfg.NCpuMoe > 0 ? $"{cfg.NCpuMoe} on CPU" : string.Empty;
+        item.ExtraChip = CpuExpertChip(cfg, info);
         item.FileSizeGb = FileBytes(ModelPath(cfg.FileName)) / (1024d * 1024 * 1024);
 
         var (estimate, total, measured) = EstimateFor(cfg);

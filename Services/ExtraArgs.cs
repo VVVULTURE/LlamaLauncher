@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace LlamaLauncher.Services;
@@ -74,5 +76,37 @@ public static partial class ExtraArgs
     {
         var expanded = Expand(extra, modelsFolder);
         return expanded.Length > 0 && VisionArg().IsMatch(expanded) && !NoMmproj().IsMatch(expanded);
+    }
+
+    /// <summary>
+    /// Splits an extra-args string into arguments: whitespace separates them, and double
+    /// quotes group (and are removed from) a value that contains spaces.
+    /// </summary>
+    public static List<string> Tokenize(string? s)
+    {
+        var list = new List<string>();
+        if (string.IsNullOrEmpty(s)) return list;
+
+        var sb = new StringBuilder();
+        var inQuotes = false;
+
+        foreach (var ch in s)
+        {
+            if (ch == '"')
+            {
+                inQuotes = !inQuotes;
+            }
+            else if (char.IsWhiteSpace(ch) && !inQuotes)
+            {
+                if (sb.Length > 0) { list.Add(sb.ToString()); sb.Clear(); }
+            }
+            else
+            {
+                sb.Append(ch);
+            }
+        }
+
+        if (sb.Length > 0) list.Add(sb.ToString());
+        return list;
     }
 }

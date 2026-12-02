@@ -235,7 +235,7 @@ public sealed class PresetIniService
     /// </summary>
     private static IEnumerable<(string Key, string Value)> ParseExtraArgs(string extra)
     {
-        var tokens = Tokenize(extra);
+        var tokens = ExtraArgs.Tokenize(extra);
         for (var i = 0; i < tokens.Count; i++)
         {
             var tok = tokens[i];
@@ -267,30 +267,4 @@ public sealed class PresetIniService
     private static bool IsValueToken(string token)
         => !token.StartsWith('-')
            || double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
-
-    private static List<string> Tokenize(string s)
-    {
-        var list = new List<string>();
-        var sb = new StringBuilder();
-        var inQuotes = false;
-
-        foreach (var ch in s)
-        {
-            if (ch == '"')
-            {
-                inQuotes = !inQuotes;
-            }
-            else if (char.IsWhiteSpace(ch) && !inQuotes)
-            {
-                if (sb.Length > 0) { list.Add(sb.ToString()); sb.Clear(); }
-            }
-            else
-            {
-                sb.Append(ch);
-            }
-        }
-
-        if (sb.Length > 0) list.Add(sb.ToString());
-        return list;
-    }
 }
