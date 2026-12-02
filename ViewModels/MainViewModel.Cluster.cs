@@ -41,7 +41,7 @@ public sealed partial class MainViewModel
         {
             if (IsSelectedRunning) StopServer();
             else LoadModel();
-        }, _ => IsSelectedRunning || CanLoad());
+        }, _ => !_starting && (IsSelectedRunning || CanLoad()));
 
         SaveAndLoadCommand = new RelayCommand(_ =>
         {
@@ -567,8 +567,22 @@ public sealed partial class MainViewModel
 
         if (!string.Equals(_capsForPath, ServerPath, StringComparison.Ordinal))
         {
-            _capsForPath = ServerPath;
-            _caps = ServerCapabilities.Detect(ServerPath);
+            if (ServerCapabilities.TryGetCached(ServerPath, out var caps))
+            {
+                _capsForPath = ServerPath;
+                _caps = caps;
+            }
+            else
+            {
+                // Don't run llama-server --help on the UI thread: probe in the background and
+                // redraw the preview when it's back (until then it shows the last known flag forms).
+                var probing = ServerPath;
+                ServerCapabilities.DetectAsync(probing).ContinueWith(_ => Dispatch(() =>
+                {
+                    if (IsTuneSheetOpen && string.Equals(probing, ServerPath, StringComparison.Ordinal))
+                        UpdateCommandPreview();
+                }), TaskScheduler.Default);
+            }
         }
 
         var exe = string.IsNullOrWhiteSpace(ServerPath) ? "llama-server" : Path.GetFileName(ServerPath);
@@ -576,9 +590,4 @@ public sealed partial class MainViewModel
         CommandPreview = LlamaServerLauncher.EnvironmentPrefix(cfg) + exe + " "
                          + _launcher.BuildArguments(cfg, _config.ModelsFolder, _caps);
     }
-
-    /// <summary>Text for the server output bar's toggle.</summary>
-    public IReadOnlyList<string> RefreshChoices { get; } = new[] { "0.25 s", "0.5 s", "1 s" };
-
-    public IReadOnlyList<string> SmoothingChoicesText { get; } = new[] { "Off", "1 s", "2 s", "4 s" };
 }

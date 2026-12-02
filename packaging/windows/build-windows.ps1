@@ -35,6 +35,7 @@ dotnet publish $project `
     -p:Version=$Version `
     -p:PublishSingleFile=false `
     -o $publish
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if ($SingleFile) {
     $portable = Join-Path $repoRoot "dist"
@@ -47,6 +48,7 @@ if ($SingleFile) {
         -p:PublishSingleFile=true `
         -p:IncludeNativeLibrariesForSelfExtract=true `
         -o $portable
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Host "    Portable exe: $portable\LlamaLauncher.exe"
 }
 
@@ -62,13 +64,15 @@ if (-not $iscc) {
     }
 }
 if (-not $iscc) {
-    Write-Warning "Inno Setup (ISCC.exe) not found. Published folder is at $publish."
-    Write-Warning "Install Inno Setup 6 from https://jrsoftware.org/isdl.php then re-run, or run -SkipInstaller."
-    return
+    # Fail loudly: exiting 0 here let CI carry on and only fail later on an empty artifact glob.
+    Write-Error ("Inno Setup (ISCC.exe) not found. Published folder is at $publish. " +
+                 "Install Inno Setup 6 from https://jrsoftware.org/isdl.php then re-run, or run -SkipInstaller.") -ErrorAction Continue
+    exit 1
 }
 
 $iss = Join-Path $repoRoot "installer\windows\LlamaLauncher.iss"
 Write-Host "==> Compiling installer with $iscc ..." -ForegroundColor Cyan
 & $iscc "/DMyAppVersion=$Version" $iss
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "Done. Installer is in installer\windows\Output." -ForegroundColor Green

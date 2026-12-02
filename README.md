@@ -173,7 +173,9 @@ your API call). Details:
   shows the suggested line). Set `load-on-startup = true` under a section if you
   want a model to load automatically.
 - The path, and whether to auto-write on save, are set in **⚙ Setup**
-  (*llama-server config.ini* row). Blank path = `config.ini` next to the app.
+  (*llama-server config.ini* row). Blank path = `config.ini` beside
+  `llama-models.json` (next to the app when portable, otherwise the per-user
+  data folder — see *Where settings are stored*).
   **Write .ini** writes on demand.
 
 ## Preloaded config

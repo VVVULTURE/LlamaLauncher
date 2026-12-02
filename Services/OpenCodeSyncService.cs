@@ -460,6 +460,14 @@ public sealed class OpenCodeSyncService
                 CommentHandling = JsonCommentHandling.Skip
             };
             var parsed = string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text, documentOptions: docOptions);
+            if (parsed is not null and not JsonObject)
+            {
+                // An array or scalar root is not an OpenCode config we understand. Refuse rather
+                // than replace the user's file with a fresh object (mirrors ClaudeCodeSyncService).
+                rootObj = new JsonObject();
+                error = "opencode.json is not a JSON object; not touching it.";
+                return false;
+            }
             rootObj = parsed as JsonObject ?? new JsonObject { ["$schema"] = SchemaUrl };
             return true;
         }

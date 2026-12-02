@@ -19,6 +19,7 @@ artifacts/
 
 # Publish / packaging output
 dist/
+/build/
 *.zip
 *.tar.gz
 *.deb

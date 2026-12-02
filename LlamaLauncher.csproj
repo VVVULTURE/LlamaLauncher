@@ -17,10 +17,10 @@
          Ignored when publishing for Linux/macOS, which don't have per-exe icons. -->
     <ApplicationIcon>app.ico</ApplicationIcon>
 
-    <!-- Release metadata: populates the exe's file properties and installer fields. -->
+    <!-- Release metadata: populates the exe's file properties and installer fields.
+         Release builds pass -p:Version=<tag>; FileVersion and AssemblyVersion are left
+         unset so the SDK derives them from it (2.7 -> 2.7.0.0) instead of staying 1.0.0.0. -->
     <Version>1.0.0</Version>
-    <FileVersion>1.0.0.0</FileVersion>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <Product>Llama Launcher</Product>
     <Company>AptusWorks LLC</Company>
     <Authors>AptusWorks LLC</Authors>
@@ -37,6 +37,8 @@
     <None Include="Assets\Fonts\OFL-*.txt" CopyToOutputDirectory="PreserveNewest" Link="licenses\%(Filename)%(Extension)" />
     <!-- Seed the config next to the exe. PreserveNewest keeps in-app edits across rebuilds. -->
     <None Update="llama-models.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Ship the MIT licence with every build (installer, portable exe folder, tarball, .deb). -->
+    <None Include="LICENSE" CopyToOutputDirectory="PreserveNewest" Link="LICENSE.txt" />
   </ItemGroup>
 
   <ItemGroup>
