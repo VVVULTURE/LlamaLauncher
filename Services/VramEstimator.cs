@@ -16,7 +16,8 @@ public sealed record VramEstimate(double WeightsGb, double KvGb, double Overhead
 }
 
 /// <summary>
-/// Estimates a profile's GPU memory from its file size and GGUF attention shape. It is
+/// Estimates a profile's GPU memory from the GGUF's tensor sizes (minus whatever the
+/// profile keeps in system RAM) and its attention shape. It is
 /// a planning aid, not a guarantee: llama.cpp's buffers vary by build, batch size and
 /// model, so the Garage labels it as an estimate until the profile has actually run.
 /// </summary>
@@ -30,16 +31,30 @@ public static class VramEstimator
 
         if (info is not null)
         {
+            var placement = TensorPlacement.For(cfg);
+
+            if (info.Tensors is { Count: > 0 } tensors)
+            {
+                // Exact: add up the tensors that stay on the GPU after --n-cpu-moe, --cpu-moe
+                // and -ot/--override-tensor (the input embeddings always stay on the CPU).
+                long gpuBytes = 0;
+                foreach (var t in tensors)
+                    if (!placement.IsOnCpu(t.Name)) gpuBytes += t.Bytes;
+                weights = gpuBytes / Gb;
+            }
+            else if (placement.HasRules && info.IsMoe)
+            {
+                // No tensor table: expert tensors are most of an MoE file, so each layer
+                // whose experts are on the CPU moves its share off the GPU.
+                var cpuLayers = 0;
+                for (var l = 0; l < info.BlockCount; l++)
+                    if (placement.ExpertsOnCpu(l)) cpuLayers++;
+                weights *= 1 - Math.Clamp(cpuLayers / (double)info.BlockCount, 0, 1) * 0.9;
+            }
+
             // -ngl counts the output layer too, so N+1 or more puts everything on the GPU.
             var onGpu = Math.Clamp(cfg.GpuLayers / (double)(info.BlockCount + 1), 0, 1);
             weights *= onGpu;
-
-            if (cfg.NCpuMoe > 0 && info.IsMoe)
-            {
-                // Expert tensors are most of an MoE file; each CPU layer moves its share off the GPU.
-                var moved = Math.Clamp(cfg.NCpuMoe / (double)info.BlockCount, 0, 1) * 0.9;
-                weights *= 1 - moved;
-            }
         }
         else if (cfg.GpuLayers <= 0)
         {
