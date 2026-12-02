@@ -742,8 +742,7 @@
                                 </Grid>
                             </Expander>
 
-                            <Expander IsExpanded="True">
-                                <Expander IsExpanded="True" IsVisible="{Binding IsMultiGpu}">
+                            <Expander IsExpanded="True" IsVisible="{Binding IsMultiGpu}">
                                 <Expander.Header>
                                     <StackPanel Orientation="Horizontal" Spacing="12">
                                         <TextBlock Classes="h" FontSize="16" Text="GPUs"/>
@@ -802,7 +801,8 @@
                                 </StackPanel>
                             </Expander>
 
-                            <Expander.Header>
+                            <Expander IsExpanded="True">
+                                <Expander.Header>
                                     <StackPanel Orientation="Horizontal" Spacing="12">
                                         <TextBlock Classes="h" FontSize="16" Text="Speculative decoding"/>
                                         <TextBlock Classes="sub" Text="{Binding Editor.SpeculativeSummary}" VerticalAlignment="Center"
