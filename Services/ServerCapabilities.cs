@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace LlamaLauncher.Services;
 
@@ -19,7 +21,9 @@ public sealed record ServerCapabilities(bool HasLoadMode, bool HasMmapPlusMlock)
     /// <summary>A build from before --load-mode (or one that couldn't be checked).</summary>
     public static readonly ServerCapabilities Legacy = new(false, false);
 
-    private static readonly ConcurrentDictionary<string, (ServerCapabilities Caps, string? Warning)> Cache =
+    // Lazy, so a caller that arrives while a probe is running waits for that probe
+    // instead of starting a second llama-server --help.
+    private static readonly ConcurrentDictionary<string, Lazy<(ServerCapabilities Caps, string? Warning)>> Cache =
         new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Reads the capabilities from <c>llama-server --help</c> output.</summary>
@@ -48,13 +52,51 @@ public sealed record ServerCapabilities(bool HasLoadMode, bool HasMmapPlusMlock)
         if (string.IsNullOrWhiteSpace(serverExePath) || !File.Exists(serverExePath))
             return Legacy;
 
-        var key = serverExePath + "|" + File.GetLastWriteTimeUtc(serverExePath).Ticks;
-        // Failures are cached too: the probe can take up to 15 s and runs on the UI thread
-        // from the preview and INI writer. Replacing the exe changes the key and re-probes.
-        var (caps, cachedWarning) = Cache.GetOrAdd(key, _ => Probe(serverExePath));
+        // Failures are cached too: the probe can take up to 15 s. Replacing the exe changes
+        // the key and re-probes. Prewarm() runs it off the UI thread as soon as the path is
+        // known, so the launcher, preview and INI writer normally find the answer cached.
+        var (caps, cachedWarning) = Entry(serverExePath).Value;
         warning = cachedWarning;
         return caps;
     }
+
+    /// <summary>
+    /// Starts the <c>--help</c> probe for <paramref name="serverExePath"/> on a background
+    /// thread, so a later <see cref="Detect(string?)"/> (often on the UI thread) doesn't wait for it.
+    /// </summary>
+    public static void Prewarm(string? serverExePath)
+    {
+        if (string.IsNullOrWhiteSpace(serverExePath) || !File.Exists(serverExePath)) return;
+        _ = DetectAsync(serverExePath);
+    }
+
+    /// <summary><see cref="Detect(string?)"/> on a background thread.</summary>
+    public static Task<ServerCapabilities> DetectAsync(string? serverExePath)
+        => Task.Run(() => Detect(serverExePath));
+
+    /// <summary>
+    /// The capabilities if they are known without running anything: always true for a blank
+    /// or missing path (<see cref="Legacy"/>), otherwise only once the probe has finished.
+    /// </summary>
+    public static bool TryGetCached(string? serverExePath, out ServerCapabilities caps)
+    {
+        caps = Legacy;
+        if (string.IsNullOrWhiteSpace(serverExePath) || !File.Exists(serverExePath)) return true;
+        if (Cache.TryGetValue(KeyFor(serverExePath), out var entry) && entry.IsValueCreated)
+        {
+            caps = entry.Value.Caps;
+            return true;
+        }
+        return false;
+    }
+
+    private static string KeyFor(string serverExePath)
+        => serverExePath + "|" + File.GetLastWriteTimeUtc(serverExePath).Ticks;
+
+    private static Lazy<(ServerCapabilities Caps, string? Warning)> Entry(string serverExePath)
+        => Cache.GetOrAdd(KeyFor(serverExePath),
+            _ => new Lazy<(ServerCapabilities Caps, string? Warning)>(
+                () => Probe(serverExePath), LazyThreadSafetyMode.ExecutionAndPublication));
 
     private static (ServerCapabilities Caps, string? Warning) Probe(string serverExePath)
     {
@@ -94,7 +136,9 @@ public sealed record ServerCapabilities(bool HasLoadMode, bool HasMmapPlusMlock)
 
             return (FromHelpText(help), null);
         }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        // Any failure falls back to Legacy with a warning. The result is cached (in a Lazy),
+        // so the probe must never throw: a cached exception would be rethrown on every call.
+        catch (Exception ex)
         {
             return (Legacy, $"Could not run \"{serverExePath} --help\": {ex.Message}.{fallback}");
         }

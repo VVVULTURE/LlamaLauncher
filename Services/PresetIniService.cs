@@ -151,7 +151,13 @@ public sealed class PresetIniService
                 Kv(sb, "presence-penalty", m.PresencePenalty.ToString(Ci));
             }
 
-            var extra = ExtraArgs.Expand(m.ExtraArgs, config.ModelsFolder);
+            var extra = ExtraArgs.Expand(m.ExtraArgs, config.ModelsFolder, out var extraNote);
+            if (extraNote is not null)
+            {
+                // Same drop the launcher reports at start-up (e.g. a missing vision projector).
+                warnings.Add($"[{section}] {extraNote}");
+                sb.Append("; ").AppendLine(OneLine(extraNote));
+            }
             if (extra.Length > 0)
             {
                 // Keep the expanded args as a comment for transparency, then translate the

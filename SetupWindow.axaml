@@ -173,7 +173,7 @@
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Content="Write now" Command="{Binding WriteIniCommand}" Margin="8,0,0,0"/>
                                 <Button DockPanel.Dock="Right" Content="Browse" Click="BrowseIni_Click" Margin="8,0,0,0"/>
-                                <TextBox Classes="mono" Text="{Binding PresetIniPath}" Watermark="Blank: config.ini next to the app"/>
+                                <TextBox Classes="mono" Text="{Binding PresetIniPath}" Watermark="Blank: config.ini beside llama-models.json"/>
                             </DockPanel>
                         </StackPanel>
 

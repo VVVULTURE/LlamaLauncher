@@ -264,24 +264,38 @@ public sealed class UpdateService
         var target = Path.Combine(dir, Path.GetFileName(asset.Name));
         var partial = target + ".part";
 
-        using (var response = await Http.GetAsync(asset.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct)
-                                        .ConfigureAwait(false))
+        // The shared client has no overall timeout (a large download on a slow line is fine),
+        // so a stalled connection is caught here instead: no response headers, or no data,
+        // for DownloadStallTimeout cancels the download rather than leaving Upgrade busy forever.
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stall.CancelAfter(DownloadStallTimeout);
+        try
         {
+            using var response = await Http.GetAsync(asset.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, stall.Token)
+                                           .ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
             var total = response.Content.Headers.ContentLength ?? asset.Size;
 
-            await using var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            // The release lists the asset's size; never write more than that.
+            if (asset.Size > 0 && response.Content.Headers.ContentLength is long announced && announced != asset.Size)
+                throw new InvalidDataException($"Server announced {announced:N0} bytes; expected {asset.Size:N0}.");
+
+            await using var source = await response.Content.ReadAsStreamAsync(stall.Token).ConfigureAwait(false);
             await using var file = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
             var buffer = new byte[81920];
             long read = 0;
             int n;
-            while ((n = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            stall.CancelAfter(DownloadStallTimeout);
+            while ((n = await source.ReadAsync(buffer, stall.Token).ConfigureAwait(false)) > 0)
             {
-                await file.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
-                sha.AppendData(buffer, 0, n);
+                stall.CancelAfter(DownloadStallTimeout); // data arrived: restart the stall timer
                 read += n;
+                if (asset.Size > 0 && read > asset.Size)
+                    throw new InvalidDataException($"Download is larger than the expected {asset.Size:N0} bytes; stopped.");
+                await file.WriteAsync(buffer.AsMemory(0, n), stall.Token).ConfigureAwait(false);
+                sha.AppendData(buffer, 0, n);
                 if (total > 0) progress?.Report((double)read / total);
             }
 
@@ -292,9 +306,29 @@ public sealed class UpdateService
             if (asset.Sha256 is not null && !string.Equals(hash, asset.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Downloaded file failed its SHA-256 check; it was not used.");
         }
+        catch (OperationCanceledException) when (stall.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            TryDelete(partial);
+            throw new TimeoutException(
+                $"The download stalled (no data for {DownloadStallTimeout.TotalSeconds:0} s). Try again, or use Release notes to download it manually.");
+        }
+        catch
+        {
+            TryDelete(partial);
+            throw;
+        }
 
         File.Move(partial, target, overwrite: true);
         return target;
+    }
+
+    /// <summary>How long a download may go without receiving any data before it is abandoned.</summary>
+    private static readonly TimeSpan DownloadStallTimeout = TimeSpan.FromSeconds(60);
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception) { /* best effort: a leftover .part is overwritten next time */ }
     }
 
     // ---- Upgrade -----------------------------------------------------------

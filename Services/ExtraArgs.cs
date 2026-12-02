@@ -19,7 +19,10 @@ public static partial class ExtraArgs
 {
     public const string ModelsToken = "{models}";
 
-    [GeneratedRegex("""(?:--mmproj|-mm)\s+(?:"(?<path>[^"]*)"|(?<path>\S+))""")]
+    // "--mmproj path", "-mm path", "--mmproj=path" or "-mm=path" (path optionally quoted).
+    // The same flag forms VisionArg() accepts, so a missing projector given as --mmproj=...
+    // is dropped here instead of reaching llama-server (which would refuse to start).
+    [GeneratedRegex("""(?<!\S)(?:--mmproj|-mm)(?:\s+|=)(?:"(?<path>[^"]*)"|(?<path>\S+))""")]
     private static partial Regex MmprojArg();
 
     [GeneratedRegex(@"\s*--no-mmproj-offload\b")]

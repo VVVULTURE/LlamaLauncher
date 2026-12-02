@@ -15,9 +15,22 @@ public sealed class LlamaServerLauncher
 {
     private static readonly CultureInfo Ci = CultureInfo.InvariantCulture;
 
-    private Process? _process;
+    // Start/Stop may run on a worker thread (the UI awaits Start so the old server's
+    // shutdown doesn't freeze the window), so they are serialised: a Stop() from app
+    // shutdown waits for an in-flight Start() and then stops what it launched.
+    private readonly object _gate = new();
+    private volatile Process? _process;
 
-    public bool IsRunning => _process is { HasExited: false };
+    public bool IsRunning
+    {
+        get
+        {
+            var process = _process;
+            if (process is null) return false;
+            try { return !process.HasExited; }
+            catch (InvalidOperationException) { return false; } // disposed by a concurrent Stop()
+        }
+    }
 
     /// <summary>Raised for every line of server output (already off the process thread pool).</summary>
     public event Action<string>? OutputReceived;
@@ -200,9 +213,22 @@ public sealed class LlamaServerLauncher
             : string.Concat(env.Select(e => $"{e.Key}={e.Value} "));
     }
 
+    /// <summary>
+    /// Stops any running server, then starts one for <paramref name="cfg"/>. Blocks while the
+    /// old server shuts down (up to 5 s, so its GPU memory is free for the new one) and, the
+    /// first time per executable, while <c>llama-server --help</c> is probed; call it off the UI thread.
+    /// </summary>
     public void Start(string serverExePath, ModelConfig cfg, string modelsFolder)
     {
-        Stop(); // guarantee a single running server
+        lock (_gate)
+        {
+            StartLocked(serverExePath, cfg, modelsFolder);
+        }
+    }
+
+    private void StartLocked(string serverExePath, ModelConfig cfg, string modelsFolder)
+    {
+        Stop(); // guarantee a single running server (the lock is re-entrant)
 
         if (!File.Exists(serverExePath))
             throw new FileNotFoundException($"llama-server.exe not found at: {serverExePath}");
@@ -245,6 +271,14 @@ public sealed class LlamaServerLauncher
     }
 
     public void Stop()
+    {
+        lock (_gate)
+        {
+            StopLocked();
+        }
+    }
+
+    private void StopLocked()
     {
         var process = _process;
         if (process is null) return;

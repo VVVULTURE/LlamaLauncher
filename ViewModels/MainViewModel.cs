@@ -36,7 +36,7 @@ public sealed partial class MainViewModel : ObservableObject
         SaveCommand = new RelayCommand(_ => Save(), _ => Editor is not null);
         CancelCommand = new RelayCommand(_ => Cancel(), _ => Editor is { IsDirty: true });
         LoadCommand = new RelayCommand(_ => LoadModel(), _ => CanLoad());
-        StopCommand = new RelayCommand(_ => StopServer(), _ => _launcher.IsRunning);
+        StopCommand = new RelayCommand(_ => StopServer(), _ => !_starting && _launcher.IsRunning);
         RescanCommand = new RelayCommand(_ => RescanAndSavePaths());
         DuplicateCommand = new RelayCommand(_ => DuplicateProfile(), _ => _selectedModel is not null);
         DeleteProfileCommand = new RelayCommand(_ => DeleteProfile(), _ => _selectedModel is not null);
@@ -111,7 +111,16 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     private string _serverPath = @"C:\llama\llama-server.exe";
-    public string ServerPath { get => _serverPath; set => SetProperty(ref _serverPath, value); }
+    public string ServerPath
+    {
+        get => _serverPath;
+        set
+        {
+            // Start the (cached) llama-server --help probe now, off the UI thread, so Load,
+            // the command preview and the INI writer don't stall on it later.
+            if (SetProperty(ref _serverPath, value)) ServerCapabilities.Prewarm(value);
+        }
+    }
 
     private string _modelsFolder = @"C:\llama\models";
     public string ModelsFolder { get => _modelsFolder; set => SetProperty(ref _modelsFolder, value); }
@@ -471,7 +480,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Load saves first when the profile has unsaved or first-time settings.</summary>
     private bool CanLoad()
-        => Editor is not null
+        => !_starting
+           && Editor is not null
            && _selectedModel is not null && _onDisk.Contains(_selectedModel.FileName);
 
     /// <summary>
@@ -580,9 +590,12 @@ public sealed partial class MainViewModel : ObservableObject
         ClaudeCodeStatus = "Using Anthropic (restored)";
     }
 
+    /// <summary>True while a Load is stopping the old server and starting the new one.</summary>
+    private bool _starting;
+
     private async void LoadModel()
     {
-        if (Editor is null || _selectedModel is null) return;
+        if (_starting || Editor is null || _selectedModel is null) return;
 
         var started = false;
         try
@@ -601,8 +614,38 @@ public sealed partial class MainViewModel : ObservableObject
 
             ServerStatus = $"Starting {cfg.ProfileName}...";
             AppendLog($"Launching \"{cfg.ProfileName}\" ({cfg.FileName}) ...");
-            _launcher.Start(ServerPath, cfg, ModelsFolder);
+
+            // Off the UI thread: Start waits for the previous server to exit (so its GPU memory
+            // is free) and may run llama-server --help the first time; neither should freeze the window.
+            var serverPath = ServerPath;
+            var modelsFolder = ModelsFolder;
+            _starting = true;
+            RaiseCommands();
+            try
+            {
+                await Task.Run(() => _launcher.Start(serverPath, cfg, modelsFolder));
+            }
+            finally
+            {
+                _starting = false;
+            }
             started = true;
+
+            if (!_launcher.IsRunning)
+            {
+                // It died during start-up. Its Exited handler also reports the code (it may
+                // already have run while we awaited); either way don't mark it running or touch
+                // agent configs. Any server it replaced was stopped by Start, so clear that too.
+                if (ServerStatus.StartsWith("Starting ", StringComparison.Ordinal))
+                    ServerStatus = "Exited during start-up";
+                AppendLog($"\"{cfg.ProfileName}\" exited during start-up; agent configs were not updated.");
+                _runningProfile = null;
+                Telemetry.OnServerStopped();
+                OnRunningProfileChanged();
+                RaiseCommands();
+                return;
+            }
+
             ServerStatus = $"Running: {cfg.ProfileName}";
             _runningProfile = cfg.ProfileName;
             Telemetry.OnServerStarted(cfg.Clone(), MonitoredGpusFor(cfg));
@@ -629,7 +672,18 @@ public sealed partial class MainViewModel : ObservableObject
 
                 var proceed = ConfirmConfigSync is null ||
                               await ConfirmConfigSync(string.Join("\n", files), string.Join("\n\n", parts));
-                if (proceed)
+
+                // The server can exit (e.g. out of GPU memory) while the dialog is open; don't
+                // point the agents at a model that is no longer being served.
+                var stillRunning = _launcher.IsRunning
+                                   && string.Equals(_runningProfile, cfg.ProfileName, StringComparison.Ordinal);
+                if (proceed && !stillRunning)
+                {
+                    AppendLog($"Agent config update skipped: \"{cfg.ProfileName}\" is no longer running.");
+                    if (syncOpenCode) OpenCodeStatus = "Skipped: server stopped";
+                    if (syncClaudeCode) ClaudeCodeStatus = "Skipped: server stopped";
+                }
+                else if (proceed)
                 {
                     if (syncOpenCode)
                     {

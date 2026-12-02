@@ -38,8 +38,10 @@ public sealed class ConfigService
     {
         if (configPath is not null)
         {
-            ConfigPath = configPath;
-            DataDirectory = Path.GetDirectoryName(configPath) ?? AppContext.BaseDirectory;
+            // Full path first: a bare file name has no directory part, and an empty
+            // DataDirectory would put the run history and preset in the working directory.
+            ConfigPath = Path.GetFullPath(configPath);
+            DataDirectory = Path.GetDirectoryName(ConfigPath) ?? AppContext.BaseDirectory;
             return;
         }
 
@@ -65,10 +67,18 @@ public sealed class ConfigService
             if (!File.Exists(ConfigPath) && File.Exists(localConfig))
             {
                 try { File.Copy(localConfig, ConfigPath); }
-                catch (Exception ex) { Debug.WriteLine($"Config seed failed: {ex.Message}"); }
+                catch (Exception ex)
+                {
+                    // Reported through LoadWarning so a first run doesn't show an unexplained empty list.
+                    _seedWarning = $"Could not copy the bundled profiles from {localConfig} to {ConfigPath} " +
+                                   $"({ex.Message}); starting with an empty profile list.";
+                    Debug.WriteLine(_seedWarning);
+                }
             }
         }
     }
+
+    private readonly string? _seedWarning;
 
     /// <summary>Path of the previous config, kept by every <see cref="Save"/>.</summary>
     public string BackupPath => ConfigPath + ".bak";
@@ -84,7 +94,10 @@ public sealed class ConfigService
     {
         LoadWarning = null;
         if (!File.Exists(ConfigPath))
+        {
+            LoadWarning = _seedWarning;
             return new AppConfig();
+        }
 
         if (TryRead(ConfigPath, out var cfg, out var error))
             return cfg;

@@ -42,26 +42,41 @@ public static class VramEstimator
 
             if (info.Tensors is { Count: > 0 } tensors)
             {
-                // Exact: add up the tensors that stay on the GPU after --n-cpu-moe, --cpu-moe
-                // and -ot/--override-tensor (the input embeddings always stay on the CPU).
+                // Exact: add up the tensors llama.cpp puts on the GPU. -ngl N offloads the last
+                // N repeating layers (blk.i with i >= BlockCount - N) and, once N > BlockCount,
+                // the output layer too; --n-cpu-moe, --cpu-moe and -ot/--override-tensor then
+                // pin tensors back to the CPU (the input embeddings always stay there). The
+                // tensor table already reflects -ngl this way, so no further scaling is applied.
+                var ngl = Math.Max(0, cfg.GpuLayers);
+                var firstGpuLayer = Math.Max(info.BlockCount - ngl, 0);
+                var outputOnGpu = ngl > info.BlockCount;
+
                 long gpuBytes = 0;
                 foreach (var t in tensors)
-                    if (!placement.IsOnCpu(t.Name)) gpuBytes += t.Bytes;
+                {
+                    if (placement.IsOnCpu(t.Name)) continue;
+                    var layer = LayerOf(t.Name);
+                    var onGpu = layer >= 0 ? layer >= firstGpuLayer : outputOnGpu;
+                    if (onGpu) gpuBytes += t.Bytes;
+                }
                 weights = gpuBytes / Gb;
             }
-            else if (placement.HasRules && info.IsMoe)
+            else
             {
-                // No tensor table: expert tensors are most of an MoE file, so each layer
-                // whose experts are on the CPU moves its share off the GPU.
-                var cpuLayers = 0;
-                for (var l = 0; l < info.BlockCount; l++)
-                    if (placement.ExpertsOnCpu(l)) cpuLayers++;
-                weights *= 1 - Math.Clamp(cpuLayers / (double)info.BlockCount, 0, 1) * 0.9;
-            }
+                if (placement.HasRules && info.IsMoe)
+                {
+                    // No tensor table: expert tensors are most of an MoE file, so each layer
+                    // whose experts are on the CPU moves its share off the GPU.
+                    var cpuLayers = 0;
+                    for (var l = 0; l < info.BlockCount; l++)
+                        if (placement.ExpertsOnCpu(l)) cpuLayers++;
+                    weights *= 1 - Math.Clamp(cpuLayers / (double)info.BlockCount, 0, 1) * 0.9;
+                }
 
-            // -ngl counts the output layer too, so N+1 or more puts everything on the GPU.
-            var onGpu = Math.Clamp(cfg.GpuLayers / (double)(info.BlockCount + 1), 0, 1);
-            weights *= onGpu;
+                // -ngl counts the output layer too, so N+1 or more puts everything on the GPU.
+                var onGpu = Math.Clamp(cfg.GpuLayers / (double)(info.BlockCount + 1), 0, 1);
+                weights *= onGpu;
+            }
         }
         else if (cfg.GpuLayers <= 0)
         {
@@ -87,6 +102,19 @@ public static class VramEstimator
         var kv = (full + swa) * gpuShare / Gb;
 
         return new VramEstimate(weights, kv, overhead, KvKnown: true, GpuCount: gpuCount);
+    }
+
+    /// <summary>The repeating-layer index of a GGUF tensor ("blk.12.attn_q.weight" gives 12), or -1 for other tensors.</summary>
+    private static int LayerOf(string tensorName)
+    {
+        const string prefix = "blk.";
+        if (!tensorName.StartsWith(prefix, StringComparison.Ordinal)) return -1;
+        var end = tensorName.IndexOf('.', prefix.Length);
+        if (end <= prefix.Length) return -1;
+        return int.TryParse(tensorName.AsSpan(prefix.Length, end - prefix.Length),
+            System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var layer)
+            ? layer
+            : -1;
     }
 
     /// <summary>Bytes per cached element for a llama.cpp KV cache type.</summary>
