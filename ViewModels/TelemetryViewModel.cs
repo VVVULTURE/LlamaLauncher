@@ -376,8 +376,10 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
 
     private void OnGpuUnavailable()
     {
+        var hadCard = _gpuSample is not null;
         _gpuSample = null;
         GpuAvailable = false;
+        if (hadCard) GpuTotalChanged?.Invoke(); // fit checks fall back to the card picked in Setup
         Refresh();
     }
 

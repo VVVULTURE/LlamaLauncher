@@ -65,6 +65,7 @@ public sealed partial class MainViewModel
         Telemetry.PeakVramMeasured = OnPeakVramMeasured;
         Telemetry.GpuTotalChanged += () => Dispatch(() =>
         {
+            UpdateGpuTexts();
             RefreshGarage();
             OnEditorChanged();
         });
@@ -121,6 +122,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(SmoothingIndex));
         OnPropertyChanged(nameof(RememberBestTps));
         OnPropertyChanged(nameof(GpuIndex));
+        LoadGpuSettings();
         UpdateClientStatuses();
     }
 
@@ -130,6 +132,7 @@ public sealed partial class MainViewModel
         _config.TelemetrySmoothingSeconds = SmoothingChoices[_smoothingIndex];
         _config.RememberBestTps = _rememberBestTps;
         _config.GpuIndex = _gpuIndex;
+        SaveGpuSettings();
         UpdateClientStatuses();
     }
 
@@ -417,7 +420,7 @@ public sealed partial class MainViewModel
         item.FileSizeGb = FileBytes(ModelPath(cfg.FileName)) / (1024d * 1024 * 1024);
 
         var (estimate, total, measured) = EstimateFor(cfg);
-        var capacity = Telemetry.GpuTotalGb;
+        var capacity = CardCapacityGb;
         ApplyFit(total, estimate, capacity, measured,
             (w, c, cap, label, text, fits, tight, over, tip) =>
             {
@@ -452,8 +455,9 @@ public sealed partial class MainViewModel
 
         if (capacity <= 0)
         {
-            sink(weights, cache, Math.Max(16, total), "Estimate", $"about {total:0.0} GB", true, false, false,
-                 source + " Card size unknown: nvidia-smi isn't available.");
+            // No card to measure against: scale the bar to the estimate itself.
+            sink(weights, cache, Math.Max(1, Math.Ceiling(total * 1.1)), "Estimate", $"about {total:0.0} GB", true, false, false,
+                 source + " Card size unknown: pick your graphics card in Setup.");
             return;
         }
 
@@ -536,7 +540,7 @@ public sealed partial class MainViewModel
         Telemetry.SetStoppedModel(Editor.ProfileName, detail, cfg.ContextSize);
 
         var (estimate, total, measured) = EstimateFor(cfg);
-        ApplyFit(total, estimate, Telemetry.GpuTotalGb, measured,
+        ApplyFit(total, estimate, CardCapacityGb, measured,
             (w, c, cap, label, text, fits, tight, over, tip) =>
             {
                 EditorFitWeights = w;

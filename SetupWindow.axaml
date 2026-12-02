@@ -68,10 +68,62 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="12"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="12"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
+                <!-- ================= Graphics card ================= -->
+                <Border Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Classes="card">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,6">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border Background="{DynamicResource WellBrush}"
+                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                        CornerRadius="12" Padding="10,2" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Telemetry.GpuSummary, StringFormat='nvidia-smi: {0}'}" FontSize="12" FontWeight="Medium"/>
+                                </Border>
+                                <Button Classes="small" Content="Use detected" Command="{Binding UseDetectedGpuCommand}"
+                                        ToolTip.Tip="Pick the card nvidia-smi reports for the GPU number under Live gauges."/>
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Classes="h" Text="Graphics card"/>
+                                <TextBlock Classes="note" Text="The Garage, Quick tune and tune sheet check which models fit in this card's memory."/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <Grid ColumnDefinitions="*,12,*" Margin="0,2,0,6">
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Classes="lbl" Text="Series"/>
+                                <ComboBox ItemsSource="{Binding GpuSeriesChoices}"
+                                          SelectedIndex="{Binding GpuSeriesIndex, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" MaxDropDownHeight="420"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" IsVisible="{Binding IsGpuSeriesPicked}">
+                                <TextBlock Classes="lbl" Text="Card and memory"/>
+                                <ComboBox ItemsSource="{Binding GpuCardChoices}"
+                                          SelectedItem="{Binding SelectedGpuCard, Mode=TwoWay}"
+                                          HorizontalAlignment="Stretch" MaxDropDownHeight="420"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" IsVisible="{Binding IsCustomGpu}">
+                                <TextBlock Classes="lbl" Text="Card memory"/>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBox Width="90" HorizontalContentAlignment="Center"
+                                             Text="{Binding CustomGpuMemoryGb}"/>
+                                    <TextBlock Text="GB" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Classes="ok" Text="{Binding GpuFitSummary}" TextWrapping="Wrap"/>
+                        <TextBlock Classes="note danger" Text="{Binding GpuMismatchText}" Margin="0,3,0,0"
+                                   IsVisible="{Binding HasGpuMismatch}"/>
+                    </StackPanel>
+                </Border>
+
                 <!-- ================= llama.cpp ================= -->
-                <Border Grid.Row="0" Grid.Column="0" Classes="card">
+                <Border Grid.Row="2" Grid.Column="0" Classes="card">
                     <StackPanel>
                         <TextBlock Classes="h" Text="llama.cpp" Margin="0,0,0,6"/>
 
@@ -110,7 +162,7 @@
                 </Border>
 
                 <!-- ================= Live gauges ================= -->
-                <Border Grid.Row="0" Grid.Column="2" Classes="card">
+                <Border Grid.Row="2" Grid.Column="2" Classes="card">
                     <StackPanel>
                         <TextBlock Classes="h" Text="Live gauges" Margin="0,0,0,6"/>
 
@@ -186,7 +238,7 @@
                 </Border>
 
                 <!-- ================= OpenCode ================= -->
-                <Border Grid.Row="2" Grid.Column="0" Classes="card">
+                <Border Grid.Row="4" Grid.Column="0" Classes="card">
                     <StackPanel>
                         <TextBlock Classes="h" Text="OpenCode" Margin="0,0,0,6"/>
 
@@ -223,7 +275,7 @@
                 </Border>
 
                 <!-- ================= Claude Code ================= -->
-                <Border Grid.Row="2" Grid.Column="2" Classes="card">
+                <Border Grid.Row="4" Grid.Column="2" Classes="card">
                     <StackPanel>
                         <TextBlock Classes="h" Text="Claude Code" Margin="0,0,0,6"/>
 
@@ -266,7 +318,7 @@
                 </Border>
 
                 <!-- ================= Updates ================= -->
-                <Border Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3" Classes="card">
+                <Border Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="3" Classes="card">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                             <TextBlock Text="Check at startup" VerticalAlignment="Center"/>
