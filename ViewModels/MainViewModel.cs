@@ -52,6 +52,7 @@ public sealed partial class MainViewModel : ObservableObject
             _ => Editor is not null && !string.IsNullOrWhiteSpace(Editor.FileName));
         InitializeUpdateCommands();
         InitializeClusterCommands();
+        InitializeGpuCommands();
 
         _launcher.OutputReceived += line => Dispatch(() =>
         {

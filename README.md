@@ -76,6 +76,12 @@ and press F5. On Linux/macOS `dotnet run` (or your IDE of choice) is all you nee
   **estimate** (file size plus the KV cache for the profile's context, read from the
   GGUF header) until the profile has run; after that it shows the memory actually
   used. Filter by *Fits the card* or *Needs setup*, or search.
+- The card size comes from **⚙ Setup → Graphics card**. Leave it on *Detect
+  automatically* to use what `nvidia-smi` reports, or pick your NVIDIA RTX card and
+  memory size from the list (GeForce RTX 20 to 50 series, desktop and laptop, plus
+  RTX PRO Blackwell, RTX Ada, RTX A series and Quadro RTX). *Use detected* picks the
+  card `nvidia-smi` sees; *Other card* takes a memory size for anything not listed.
+  Setup warns when the picked card's size doesn't match the detected one.
 - Any `.gguf` on disk with no profile yet gets a dashed **Set up this model** tile.
 - Profiles whose `.gguf` isn't in the models folder stay in `llama-models.json` but
   are **hidden** (the log says how many). Download the file and press

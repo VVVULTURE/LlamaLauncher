@@ -78,5 +78,15 @@ public sealed class AppConfig
     /// <summary>Which NVIDIA GPU the live gauges read (nvidia-smi index).</summary>
     public int GpuIndex { get; set; }
 
+    /// <summary>
+    /// The graphics card picked in Setup (a <see cref="GpuCatalog"/> id). Empty uses the
+    /// memory size nvidia-smi reports; "custom" uses <see cref="CustomGpuMemoryGb"/>.
+    /// The Garage and tune sheet check whether a model fits against this card's memory.
+    /// </summary>
+    public string GpuCardId { get; set; } = GpuCatalog.AutoId;
+
+    /// <summary>Card memory in GB when <see cref="GpuCardId"/> is "custom".</summary>
+    public double CustomGpuMemoryGb { get; set; } = 16;
+
     public Dictionary<string, ModelConfig> Models { get; set; } = new();
 }
