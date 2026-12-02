@@ -63,12 +63,7 @@ public sealed partial class MainViewModel
             RememberBestTps && _history?.Get(profile) is { BestGenTps: > 0 } s ? s.BestGenTps : double.NaN;
         Telemetry.RequestFinished = OnRequestFinished;
         Telemetry.PeakVramMeasured = OnPeakVramMeasured;
-        Telemetry.GpuTotalChanged += () => Dispatch(() =>
-        {
-            UpdateGpuTexts();
-            RefreshGarage();
-            OnEditorChanged();
-        });
+        Telemetry.GpuTotalChanged += () => Dispatch(OnRigChanged);
         Telemetry.PropertyChanged += OnTelemetryPropertyChanged;
     }
 
@@ -101,27 +96,15 @@ public sealed partial class MainViewModel
     private bool _rememberBestTps = true;
     public bool RememberBestTps { get => _rememberBestTps; set => SetProperty(ref _rememberBestTps, value); }
 
-    private int _gpuIndex;
-    public int GpuIndex
-    {
-        get => _gpuIndex;
-        set
-        {
-            if (SetProperty(ref _gpuIndex, Math.Max(0, value))) ApplyTelemetrySettings();
-        }
-    }
-
     private void LoadClusterSettings()
     {
         _history = new RunHistoryService(_configService.DataDirectory);
         _telemetryRefreshIndex = NearestIndex(RefreshChoicesMs.Select(v => (double)v).ToArray(), _config.TelemetryRefreshMs);
         _smoothingIndex = NearestIndex(SmoothingChoices, _config.TelemetrySmoothingSeconds);
         _rememberBestTps = _config.RememberBestTps;
-        _gpuIndex = Math.Max(0, _config.GpuIndex);
         OnPropertyChanged(nameof(TelemetryRefreshIndex));
         OnPropertyChanged(nameof(SmoothingIndex));
         OnPropertyChanged(nameof(RememberBestTps));
-        OnPropertyChanged(nameof(GpuIndex));
         LoadGpuSettings();
         UpdateClientStatuses();
     }
@@ -131,7 +114,6 @@ public sealed partial class MainViewModel
         _config.TelemetryRefreshMs = RefreshChoicesMs[_telemetryRefreshIndex];
         _config.TelemetrySmoothingSeconds = SmoothingChoices[_smoothingIndex];
         _config.RememberBestTps = _rememberBestTps;
-        _config.GpuIndex = _gpuIndex;
         SaveGpuSettings();
         UpdateClientStatuses();
     }
@@ -139,7 +121,7 @@ public sealed partial class MainViewModel
     private void StartTelemetry() => ApplyTelemetrySettings();
 
     private void ApplyTelemetrySettings()
-        => Telemetry.Configure(RefreshChoicesMs[_telemetryRefreshIndex], SmoothingChoices[_smoothingIndex], _gpuIndex);
+        => Telemetry.Configure(RefreshChoicesMs[_telemetryRefreshIndex], SmoothingChoices[_smoothingIndex]);
 
     private static int NearestIndex(double[] choices, double value)
     {
@@ -397,17 +379,22 @@ public sealed partial class MainViewModel
         return count > 0 ? $"{count} on CPU" : string.Empty;
     }
 
-    private (VramEstimate Estimate, double TotalGb, bool Measured) EstimateFor(ModelConfig cfg)
+    /// <summary>The fit numbers for a profile on the GPUs it uses.</summary>
+    private readonly record struct FitInput(VramEstimate Estimate, double TotalGb, bool Measured, GpuPlan Plan, double CapacityGb, int RigCount);
+
+    private FitInput EstimateFor(ModelConfig cfg)
     {
         var info = CachedInfo(cfg.FileName);
-        var estimate = VramEstimator.Estimate(cfg, info, FileBytes(ModelPath(cfg.FileName)));
-        var total = estimate.TotalGb;
+        var rig = CurrentRig();
+        var plan = GpuPlanner.Plan(rig, cfg);
+        var estimate = VramEstimator.Estimate(cfg, info, FileBytes(ModelPath(cfg.FileName)), plan.ActiveCount);
+        var capacity = plan.CapacityGb(estimate.OverheadPerGpuGb);
 
         if (_history?.Get(cfg.ProfileName) is { PeakVramGb: > 0 } stats
             && stats.VramSignature == RunHistoryService.SignatureFor(cfg))
-            return (estimate, stats.PeakVramGb, true);
+            return new FitInput(estimate, stats.PeakVramGb, true, plan, capacity, rig.Count);
 
-        return (estimate, total, false);
+        return new FitInput(estimate, estimate.TotalGb, false, plan, capacity, rig.Count);
     }
 
     private void FillDetails(ModelListItem item, ModelConfig cfg)
@@ -419,9 +406,7 @@ public sealed partial class MainViewModel
         item.ExtraChip = CpuExpertChip(cfg, info);
         item.FileSizeGb = FileBytes(ModelPath(cfg.FileName)) / (1024d * 1024 * 1024);
 
-        var (estimate, total, measured) = EstimateFor(cfg);
-        var capacity = CardCapacityGb;
-        ApplyFit(total, estimate, capacity, measured,
+        ApplyFit(EstimateFor(cfg),
             (w, c, cap, label, text, fits, tight, over, tip) =>
             {
                 item.FitWeightsGb = w;
@@ -439,8 +424,10 @@ public sealed partial class MainViewModel
     private delegate void FitSink(double weights, double cache, double capacity, string label, string text,
                                   bool fits, bool tight, bool over, string tooltip);
 
-    private static void ApplyFit(double total, VramEstimate estimate, double capacity, bool measured, FitSink sink)
+    private static void ApplyFit(FitInput fit, FitSink sink)
     {
+        var (estimate, total, measured, plan, capacity, rigCount) = fit;
+
         // Split the (possibly measured) total in the estimate's proportions for the bar.
         var estTotal = estimate.TotalGb;
         var cacheShare = estTotal > 0 ? estimate.KvGb / estTotal : 0;
@@ -452,19 +439,21 @@ public sealed partial class MainViewModel
             : estimate.KvKnown
                 ? "Estimated from the file size and the KV cache for this context. The real figure replaces it after the model runs."
                 : "Estimated from the file size only (the model's header couldn't be read). The real figure replaces it after the model runs.";
+        if (rigCount > 1) source += " " + plan.Describe();
 
         if (capacity <= 0)
         {
             // No card to measure against: scale the bar to the estimate itself.
             sink(weights, cache, Math.Max(1, Math.Ceiling(total * 1.1)), "Estimate", $"about {total:0.0} GB", true, false, false,
-                 source + " Card size unknown: pick your graphics card in Setup.");
+                 source + " Card size unknown: add your graphics cards in Setup.");
             return;
         }
 
         var over = total > capacity;
         var tight = !over && total > capacity * 0.94;
         var label = over ? "Over" : tight ? "Tight" : measured ? "Fits" : "Fits (est.)";
-        sink(weights, cache, capacity, label, $"{total:0.0} / {capacity:0} GB", !over && !tight, tight, over, source);
+        var gpus = plan.ActiveCount > 1 ? $" · {plan.ActiveCount} GPUs" : string.Empty;
+        sink(weights, cache, capacity, label, $"{total:0.0} / {capacity:0} GB{gpus}", !over && !tight, tight, over, source);
     }
 
     private void LoadGgufInfoInBackground()
@@ -524,6 +513,7 @@ public sealed partial class MainViewModel
             EditorFitText = string.Empty;
             EditorFitDetail = string.Empty;
             CommandPreview = string.Empty;
+            SyncEditorGpuOptions();
             if (IsTuneSheetOpen) IsTuneSheetOpen = false;
             return;
         }
@@ -539,8 +529,10 @@ public sealed partial class MainViewModel
         }.Where(s => !string.IsNullOrEmpty(s)));
         Telemetry.SetStoppedModel(Editor.ProfileName, detail, cfg.ContextSize);
 
-        var (estimate, total, measured) = EstimateFor(cfg);
-        ApplyFit(total, estimate, CardCapacityGb, measured,
+        var fit = EstimateFor(cfg);
+        var measured = fit.Measured;
+        var moreGpus = fit.RigCount > fit.Plan.ActiveCount;
+        ApplyFit(fit,
             (w, c, cap, label, text, fits, tight, over, tip) =>
             {
                 EditorFitWeights = w;
@@ -550,12 +542,18 @@ public sealed partial class MainViewModel
                 EditorFitTight = tight;
                 EditorFitText = (measured ? "Measured " : "Estimated ") + text.Replace("about ", string.Empty);
                 EditorFitDetail = over
-                    ? "Over the card. Lower the context, use a smaller KV cache type, or move layers to the CPU."
+                    ? fit.Plan.ActiveCount > 1
+                        ? "Over the GPUs in use. Lower the context, use a smaller KV cache type, move layers to the CPU"
+                          + (moreGpus ? ", or tick more GPUs." : ".")
+                        : moreGpus
+                            ? "Over this card. Use more GPUs (GPUs section), lower the context, use a smaller KV cache type, or move layers to the CPU."
+                            : "Over the card. Lower the context, use a smaller KV cache type, or move layers to the CPU."
                     : tight
                         ? "Close to the limit. Other programs using the GPU could push it over."
                         : measured ? "Fits, based on the last run." : "Should fit.";
             });
 
+        SyncEditorGpuOptions();
         if (IsTuneSheetOpen) UpdateCommandPreview();
     }
 
@@ -574,7 +572,9 @@ public sealed partial class MainViewModel
         }
 
         var exe = string.IsNullOrWhiteSpace(ServerPath) ? "llama-server" : Path.GetFileName(ServerPath);
-        CommandPreview = exe + " " + _launcher.BuildArguments(Editor.ToModel(), _config.ModelsFolder, _caps);
+        var cfg = Editor.ToModel();
+        CommandPreview = LlamaServerLauncher.EnvironmentPrefix(cfg) + exe + " "
+                         + _launcher.BuildArguments(cfg, _config.ModelsFolder, _caps);
     }
 
     /// <summary>Text for the server output bar's toggle.</summary>

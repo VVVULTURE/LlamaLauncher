@@ -10,9 +10,13 @@ namespace LlamaLauncher.Services;
 /// <param name="OverheadGb">Compute buffers and CUDA context.</param>
 /// <param name="KvKnown">False when the GGUF header could not be read, so KV is missing.</param>
 /// <param name="Measured">True when the total comes from a real run, not the estimate.</param>
-public sealed record VramEstimate(double WeightsGb, double KvGb, double OverheadGb, bool KvKnown, bool Measured = false)
+/// <param name="GpuCount">GPUs the model is spread over; each carries its own share of <paramref name="OverheadGb"/>.</param>
+public sealed record VramEstimate(double WeightsGb, double KvGb, double OverheadGb, bool KvKnown, bool Measured = false, int GpuCount = 1)
 {
     public double TotalGb => WeightsGb + KvGb + OverheadGb;
+
+    /// <summary>Compute buffers and CUDA context on each GPU.</summary>
+    public double OverheadPerGpuGb => OverheadGb / Math.Max(1, GpuCount);
 }
 
 /// <summary>
@@ -25,8 +29,11 @@ public static class VramEstimator
 {
     private const double Gb = 1024d * 1024 * 1024;
 
-    public static VramEstimate Estimate(ModelConfig cfg, GgufInfo? info, long fileBytes)
+    /// <param name="gpuCount">GPUs the model is spread over. Each one has its own CUDA context
+    /// and compute buffers, so the overhead is counted once per GPU.</param>
+    public static VramEstimate Estimate(ModelConfig cfg, GgufInfo? info, long fileBytes, int gpuCount = 1)
     {
+        gpuCount = Math.Max(1, gpuCount);
         var weights = fileBytes / Gb;
 
         if (info is not null)
@@ -62,10 +69,10 @@ public static class VramEstimator
         }
 
         var ubatch = cfg.UBatchSize > 0 ? cfg.UBatchSize : 512;
-        var overhead = 0.35 + 0.25 * (ubatch / 512d);
+        var overhead = (0.35 + 0.25 * (ubatch / 512d)) * gpuCount;
 
         if (info is null)
-            return new VramEstimate(weights, 0, overhead, KvKnown: false);
+            return new VramEstimate(weights, 0, overhead, KvKnown: false, GpuCount: gpuCount);
 
         var ctx = Math.Max(cfg.ContextSize, 0);
         var kBytes = BytesPerElement(cfg.CacheTypeK);
@@ -79,7 +86,7 @@ public static class VramEstimator
         var gpuShare = Math.Clamp(cfg.GpuLayers / (double)info.BlockCount, 0, 1);
         var kv = (full + swa) * gpuShare / Gb;
 
-        return new VramEstimate(weights, kv, overhead, KvKnown: true);
+        return new VramEstimate(weights, kv, overhead, KvKnown: true, GpuCount: gpuCount);
     }
 
     /// <summary>Bytes per cached element for a llama.cpp KV cache type.</summary>

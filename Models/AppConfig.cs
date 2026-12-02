@@ -75,17 +75,22 @@ public sealed class AppConfig
     /// <summary>When true, the best generation speed is saved per profile and shown on the dial.</summary>
     public bool RememberBestTps { get; set; } = true;
 
-    /// <summary>Which NVIDIA GPU the live gauges read (nvidia-smi index).</summary>
+    /// <summary>No longer used: the live gauges read every GPU and combine the ones the running model uses.</summary>
     public int GpuIndex { get; set; }
 
     /// <summary>
-    /// The graphics card picked in Setup (a <see cref="GpuCatalog"/> id). Empty uses the
-    /// memory size nvidia-smi reports; "custom" uses <see cref="CustomGpuMemoryGb"/>.
-    /// The Garage and tune sheet check whether a model fits against this card's memory.
+    /// The machine's graphics cards as picked in Setup, in nvidia-smi order. Empty uses the
+    /// GPUs nvidia-smi reports. The Garage and tune sheet check fit against these cards.
+    /// </summary>
+    public List<GpuSlotConfig> GpuCards { get; set; } = new();
+
+    /// <summary>
+    /// Single card from version 2.2's picker (a <see cref="GpuCatalog"/> id, "custom", or
+    /// empty for automatic). Read once into <see cref="GpuCards"/>, then cleared.
     /// </summary>
     public string GpuCardId { get; set; } = GpuCatalog.AutoId;
 
-    /// <summary>Card memory in GB when <see cref="GpuCardId"/> is "custom".</summary>
+    /// <summary>Card memory in GB for a "custom" <see cref="GpuCardId"/> (version 2.2).</summary>
     public double CustomGpuMemoryGb { get; set; } = 16;
 
     public Dictionary<string, ModelConfig> Models { get; set; } = new();

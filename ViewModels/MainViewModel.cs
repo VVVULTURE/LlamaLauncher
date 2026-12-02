@@ -605,7 +605,7 @@ public sealed partial class MainViewModel : ObservableObject
             started = true;
             ServerStatus = $"Running: {cfg.ProfileName}";
             _runningProfile = cfg.ProfileName;
-            Telemetry.OnServerStarted(cfg.Clone());
+            Telemetry.OnServerStarted(cfg.Clone(), MonitoredGpusFor(cfg));
             OnRunningProfileChanged();
 
             var syncOpenCode = SyncOpenCode && !string.IsNullOrWhiteSpace(OpenCodePath);

@@ -76,12 +76,38 @@ and press F5. On Linux/macOS `dotnet run` (or your IDE of choice) is all you nee
   **estimate** (file size plus the KV cache for the profile's context, read from the
   GGUF header) until the profile has run; after that it shows the memory actually
   used. Filter by *Fits the card* or *Needs setup*, or search.
-- The card size comes from **⚙ Setup → Graphics card**. Leave it on *Detect
-  automatically* to use what `nvidia-smi` reports, or pick your NVIDIA RTX card and
-  memory size from the list (GeForce RTX 20 to 50 series, desktop and laptop, plus
-  RTX PRO Blackwell, RTX Ada, RTX A series and Quadro RTX). *Use detected* picks the
-  card `nvidia-smi` sees; *Other card* takes a memory size for anything not listed.
-  Setup warns when the picked card's size doesn't match the detected one.
+- The card sizes come from **⚙ Setup → Graphics cards**. Leave *Detect
+  automatically* on to use every GPU `nvidia-smi` reports, or turn it off and list
+  your cards: one line per card model (GeForce RTX 20 to 50 series, desktop and
+  laptop, plus RTX PRO Blackwell, RTX Ada, RTX A series and Quadro RTX) with how many
+  you have, such as *2 × RTX 5060 Ti · 16 GB* or *4 × RTX 6000 Ada · 48 GB*. Add a
+  second line for a mixed machine. *Use detected* fills the list from `nvidia-smi`;
+  *Other card* takes a memory size for anything not listed. List cards in
+  `nvidia-smi` order (by PCI slot). Setup warns when the list doesn't match what
+  `nvidia-smi` sees.
+
+### Several GPUs
+
+With two or more GPUs the tune sheet gets a **GPUs** section for each profile:
+
+| Setting | What it does | Passed as |
+|---|---|---|
+| Use these GPUs | Tick the cards this model runs on (all by default) | `CUDA_VISIBLE_DEVICES` |
+| Split mode | *Layer* (default) puts whole layers on each GPU; *Row* splits each layer across GPUs; *None* keeps the model on the main GPU | `-sm` |
+| Tensor split | Share per GPU in use, such as `3,1`; blank splits by free memory | `-ts` |
+| Main GPU | The GPU that holds everything with *None*, and the scratch buffers with *Row* | `-mg` |
+
+GPUs are numbered as `nvidia-smi` numbers them. When a profile picks GPUs, the app
+also sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` so CUDA uses the same numbering (CUDA's own
+default puts the fastest card first), and turns the main GPU into its position among
+the visible cards for `-mg`. The command preview shows these variables in front of
+the command. GPU picking works through CUDA, so it applies to CUDA builds of
+llama.cpp.
+
+The fit check adds up the memory of the GPUs a profile uses, counts the CUDA buffers
+once per GPU, and with an uneven tensor split stops at whichever card fills first.
+Garage tiles show how many GPUs a profile spreads over.
+
 - Any `.gguf` on disk with no profile yet gets a dashed **Set up this model** tile.
 - Profiles whose `.gguf` isn't in the models folder stay in `llama-models.json` but
   are **hidden** (the log says how many). Download the file and press
@@ -112,7 +138,10 @@ While the server runs, the cluster shows what it is doing right now:
 Between requests the needles drop to zero and the last request's figures stay in
 grey. `/slots` is on by default in llama-server; if it is turned off (`--no-slots`)
 the speeds appear when each request finishes. The GPU gauges need an NVIDIA card;
-VRAM is the whole card's usage, desktop and browser included. Best speeds and
+VRAM is the whole card's usage, desktop and browser included. With several GPUs every
+card is read, and the gauges combine the ones the running model uses (memory and
+power added up, load averaged, hottest temperature). Hover the GPU gauge to see each
+card on its own. Best speeds and
 measured memory are kept in `run-history.json` next to the config (clear it in Setup).
 
 - Whenever the config changes, the app also (re)writes the native

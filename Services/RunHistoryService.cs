@@ -100,8 +100,18 @@ public sealed class RunHistoryService
 
     /// <summary>The settings that change memory use; used to decide whether a measurement still applies.</summary>
     public static string SignatureFor(Models.ModelConfig cfg)
-        => string.Join('|', cfg.FileName, cfg.ContextSize, cfg.GpuLayers, cfg.CacheTypeK, cfg.CacheTypeV,
-                       cfg.NCpuMoe, cfg.Parallel, cfg.UBatchSize, cfg.BatchSize, cfg.SpeculativeEnabled, cfg.SpecType,
-                       // -ot overrides and --mmproj in extra args change VRAM use too.
-                       cfg.ExtraArgs?.Trim() ?? string.Empty);
+    {
+        var sig = string.Join('|', cfg.FileName, cfg.ContextSize, cfg.GpuLayers, cfg.CacheTypeK, cfg.CacheTypeV,
+                              cfg.NCpuMoe, cfg.Parallel, cfg.UBatchSize, cfg.BatchSize, cfg.SpeculativeEnabled, cfg.SpecType,
+                              // -ot overrides and --mmproj in extra args change VRAM use too.
+                              cfg.ExtraArgs?.Trim() ?? string.Empty);
+
+        // Which GPUs and how the model is split change the total too (each GPU has its own
+        // buffers). Only appended when set, so single-GPU profiles keep their measurements.
+        var hasGpuSettings = !string.IsNullOrWhiteSpace(cfg.GpuDevices) || !string.IsNullOrWhiteSpace(cfg.SplitMode)
+                             || !string.IsNullOrWhiteSpace(cfg.TensorSplit) || cfg.MainGpu >= 0;
+        return hasGpuSettings
+            ? string.Join('|', sig, "gpu", cfg.GpuDevices?.Trim(), cfg.SplitMode?.Trim(), cfg.TensorSplit?.Trim(), cfg.MainGpu)
+            : sig;
+    }
 }

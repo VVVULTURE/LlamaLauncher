@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using LlamaLauncher.Models;
 using LlamaLauncher.Mvvm;
+using LlamaLauncher.Services;
 
 namespace LlamaLauncher.ViewModels;
 
@@ -62,6 +64,10 @@ public sealed class ModelConfigViewModel : ObservableObject
     private int _threadsHttp = 8;
 
     private int _nCpuMoe;
+    private string _gpuDevices = string.Empty;
+    private string _splitMode = string.Empty;
+    private string _tensorSplit = string.Empty;
+    private int _mainGpu = -1;
     private int _cacheReuse;
     private string _chatTemplateKwargs = string.Empty;
     private string _chatTemplateFile = string.Empty;
@@ -298,6 +304,67 @@ public sealed class ModelConfigViewModel : ObservableObject
     }
     public string ExtraArgsSummary => string.IsNullOrWhiteSpace(_extraArgs) ? "None" : _extraArgs.Trim();
 
+    // ---- Multiple GPUs ---------------------------------------------------------------
+
+    /// <summary>nvidia-smi GPU numbers this profile uses ("0,1"); empty = every GPU.</summary>
+    public string GpuDevices { get => _gpuDevices; set => SetEdit(ref _gpuDevices, (value ?? string.Empty).Trim()); }
+
+    /// <summary>--split-mode: empty (llama.cpp's default, layer), "layer", "row" or "none".</summary>
+    public string SplitMode { get => _splitMode; set => SetEdit(ref _splitMode, (value ?? string.Empty).Trim()); }
+
+    /// <summary>--tensor-split proportions such as "3,1"; empty = in proportion to free memory.</summary>
+    public string TensorSplit { get => _tensorSplit; set => SetEdit(ref _tensorSplit, (value ?? string.Empty).Trim()); }
+
+    /// <summary>--main-gpu as an nvidia-smi number; -1 = the first GPU in use.</summary>
+    public int MainGpu { get => _mainGpu; set => SetEdit(ref _mainGpu, Math.Max(-1, value)); }
+
+    /// <summary>Split mode choices for the tune sheet, in <see cref="SplitModeIndex"/> order.</summary>
+    public IReadOnlyList<string> SplitModeChoices => AllSplitModeChoices;
+
+    private static readonly IReadOnlyList<string> AllSplitModeChoices = new[]
+    {
+        "Layer (default): whole layers per GPU",
+        "Row: each layer split across GPUs",
+        "None: main GPU only"
+    };
+
+    /// <summary>0 = layer (no flag), 1 = row, 2 = none.</summary>
+    public int SplitModeIndex
+    {
+        get => GpuPlanner.NormalizeMode(_splitMode) switch
+        {
+            GpuPlanner.ModeRow => 1,
+            GpuPlanner.ModeNone => 2,
+            _ => 0
+        };
+        set => SplitMode = value switch
+        {
+            1 => GpuPlanner.ModeRow,
+            2 => GpuPlanner.ModeNone,
+            _ => string.Empty
+        };
+    }
+
+    /// <summary>True when the tensor split box holds something llama.cpp won't accept.</summary>
+    public bool TensorSplitInvalid => !string.IsNullOrWhiteSpace(_tensorSplit) && GpuPlanner.FormatSplit(_tensorSplit) is null;
+
+    /// <summary>"All GPUs, layer split" / "GPU 0 and 2, tensor split 3,1" / "GPU 1 only".</summary>
+    public string GpuSummary
+    {
+        get
+        {
+            var devices = GpuPlanner.ParseDevices(_gpuDevices);
+            var mode = GpuPlanner.NormalizeMode(_splitMode);
+            if (mode == GpuPlanner.ModeNone)
+                return _mainGpu >= 0 ? $"GPU {_mainGpu} only" : "Main GPU only";
+            if (devices.Count == 1) return $"GPU {devices[0]} only";
+
+            var which = devices.Count == 0 ? "All GPUs" : "GPU " + GpuPlanner.JoinIndices(devices);
+            var split = GpuPlanner.FormatSplit(_tensorSplit) is { } ts ? $", tensor split {ts}" : string.Empty;
+            return $"{which}, {mode} split{split}";
+        }
+    }
+
     private static string Or(int v) => v > 0 ? v.ToString(CultureInfo.InvariantCulture) : "default";
 
     private static readonly string[] DerivedNames =
@@ -305,7 +372,8 @@ public sealed class ModelConfigViewModel : ObservableObject
         nameof(ContextPresetIndex), nameof(KvTypeIndex), nameof(QuickThinkingIndex), nameof(SpeculativeIndex), nameof(GpuLayersValue), nameof(GpuLayersText),
         nameof(ContextLabel), nameof(KvLabel), nameof(ThinkingLabel), nameof(SpeculativeLabel),
         nameof(CoreSummary), nameof(KvSummary), nameof(SpeculativeSummary), nameof(SamplingSummary),
-        nameof(PerformanceSummary), nameof(RuntimeSummary), nameof(ExtraArgsSummary)
+        nameof(PerformanceSummary), nameof(RuntimeSummary), nameof(ExtraArgsSummary),
+        nameof(SplitModeIndex), nameof(TensorSplitInvalid), nameof(GpuSummary)
     };
 
     // ---- Load / commit -----------------------------------------------------
@@ -319,6 +387,10 @@ public sealed class ModelConfigViewModel : ObservableObject
         GpuLayers = c.GpuLayers;
         FlashAttention = c.FlashAttention;
         ContextSize = c.ContextSize;
+        GpuDevices = c.GpuDevices;
+        SplitMode = c.SplitMode;
+        TensorSplit = c.TensorSplit;
+        MainGpu = c.MainGpu;
 
         SpeculativeEnabled = c.SpeculativeEnabled;
         SpecType = c.SpecType;
@@ -368,6 +440,10 @@ public sealed class ModelConfigViewModel : ObservableObject
         GpuLayers = GpuLayers,
         FlashAttention = FlashAttention,
         ContextSize = ContextSize,
+        GpuDevices = GpuDevices,
+        SplitMode = SplitMode,
+        TensorSplit = TensorSplit,
+        MainGpu = MainGpu,
         SpeculativeEnabled = SpeculativeEnabled,
         SpecType = SpecType,
         SpecDraftNMax = SpecDraftNMax,

@@ -70,7 +70,10 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
     private double _lastPromptMs;
     private double _lastDraft = double.NaN;
 
-    private GpuSample? _gpuSample;
+    // Latest reading per GPU (nvidia-smi number), and the GPUs the running profile uses
+    // (null = all of them). The gauges show the used GPUs combined.
+    private readonly SortedDictionary<int, GpuSample> _gpuSamples = new();
+    private IReadOnlyCollection<int>? _monitored;
     private double _vramBaselineGb = double.NaN;
     private double _vramPeakGb;
 
@@ -101,11 +104,11 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
     /// <summary>Called with the most GPU memory the running profile has used, net of what was in use before it loaded.</summary>
     public Action<ModelConfig, double>? PeakVramMeasured { get; set; }
 
-    /// <summary>Raised when nvidia-smi reports a new card total (the Garage fit bars scale to it).</summary>
+    /// <summary>Raised when nvidia-smi reports a GPU appearing, disappearing or changing size (the Garage fit bars scale to them).</summary>
     public event Action? GpuTotalChanged;
 
     /// <summary>Applies the Setup options. Safe to call at any time.</summary>
-    public void Configure(int refreshMs, double smoothingSeconds, int gpuIndex)
+    public void Configure(int refreshMs, double smoothingSeconds)
     {
         refreshMs = Math.Clamp(refreshMs, 200, 5000);
         _pollTimer.Interval = TimeSpan.FromMilliseconds(refreshMs);
@@ -113,15 +116,17 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
         RefreshText = refreshMs < 1000
             ? (refreshMs / 1000.0).ToString("0.##", Ci) + " s"
             : (refreshMs / 1000.0).ToString("0.#", Ci) + " s";
-        _gpu.Start(gpuIndex, Math.Max(500, refreshMs));
+        _gpu.Start(Math.Max(500, refreshMs));
         Refresh();
     }
 
-    public void OnServerStarted(ModelConfig cfg)
+    /// <param name="gpus">nvidia-smi numbers of the GPUs the profile runs on; null or empty = all.</param>
+    public void OnServerStarted(ModelConfig cfg, IReadOnlyCollection<int>? gpus = null)
     {
         ResetCancellation();
 
         _cfg = cfg;
+        _monitored = gpus is { Count: > 0 } ? gpus : null;
         _startedUtc = DateTime.UtcNow;
         _lastRequestEndUtc = null;
         _everReachable = false;
@@ -142,7 +147,7 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
         _lastPromptTokens = 0;
         _lastPromptMs = 0;
         _lastDraft = double.NaN;
-        _vramBaselineGb = _gpuSample?.MemoryUsedGb ?? double.NaN;
+        _vramBaselineGb = Combined()?.MemoryUsedGb ?? double.NaN;
         _vramPeakGb = 0;
         _spark.Clear();
         Phase = ServerPhase.Loading;
@@ -159,6 +164,7 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
         _pollTimer.Stop();
         _clockTimer.Stop();
         _cfg = null;
+        _monitored = null;
         _prevSlots.Clear();
         _spark.Clear();
         _contextUsed = 0;
@@ -357,28 +363,97 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
 
     private void OnGpuSample(GpuSample sample)
     {
-        var totalChanged = _gpuSample is null || Math.Abs(_gpuSample.MemoryTotalGb - sample.MemoryTotalGb) > 0.01;
-        _gpuSample = sample;
+        var totalChanged = !_gpuSamples.TryGetValue(sample.Index, out var previous)
+                           || Math.Abs(previous.MemoryTotalGb - sample.MemoryTotalGb) > 0.01;
+        _gpuSamples[sample.Index] = sample;
         GpuAvailable = true;
-        GpuName = sample.Name;
-        if (_cfg is not null && Phase == ServerPhase.Loading)
+        GpuName = _gpuSamples.Values.First().Name;
+
+        // nvidia-smi prints one line per GPU each interval; act once the last GPU's line is in,
+        // so combined figures are never half old, half new.
+        var endOfRound = sample.Index == _gpuSamples.Keys.Max();
+        if (endOfRound && Combined() is { } combined)
         {
-            // While a switch unloads the previous model, memory dips; the lowest reading is the baseline.
-            _vramBaselineGb = double.IsNaN(_vramBaselineGb) ? sample.MemoryUsedGb : Math.Min(_vramBaselineGb, sample.MemoryUsedGb);
+            if (_cfg is not null && Phase == ServerPhase.Loading)
+            {
+                // While a switch unloads the previous model, memory dips; the lowest reading is the baseline.
+                _vramBaselineGb = double.IsNaN(_vramBaselineGb) ? combined.MemoryUsedGb : Math.Min(_vramBaselineGb, combined.MemoryUsedGb);
+            }
+            else if (_cfg is not null)
+            {
+                _vramPeakGb = Math.Max(_vramPeakGb, combined.MemoryUsedGb);
+            }
         }
-        else if (_cfg is not null)
+        if (totalChanged)
         {
-            _vramPeakGb = Math.Max(_vramPeakGb, sample.MemoryUsedGb);
+            OnPropertyChanged(nameof(DetectedGpus));
+            OnPropertyChanged(nameof(GpuCount));
+            GpuTotalChanged?.Invoke();
         }
-        if (totalChanged) GpuTotalChanged?.Invoke();
-        Refresh();
+        if (endOfRound || totalChanged) Refresh();
+    }
+
+    /// <summary>The GPUs in use (or all) as one reading: memory and power added up, load averaged, hottest temperature.</summary>
+    private GpuSample? Combined()
+    {
+        if (_gpuSamples.Count == 0) return null;
+        var list = _monitored is null
+            ? _gpuSamples.Values.ToList()
+            : _gpuSamples.Values.Where(g => _monitored.Contains(g.Index)).ToList();
+        if (list.Count == 0) list = _gpuSamples.Values.ToList();
+        if (list.Count == 1) return list[0];
+
+        static double Sum(IEnumerable<double> values)
+        {
+            var known = values.Where(v => !double.IsNaN(v)).ToList();
+            return known.Count == 0 ? double.NaN : known.Sum();
+        }
+
+        var loads = list.Select(g => g.LoadPercent).Where(v => !double.IsNaN(v)).ToList();
+        var temps = list.Select(g => g.TemperatureC).Where(v => !double.IsNaN(v)).ToList();
+        return new GpuSample(
+            -1,
+            SummaryName(list.Select(g => g.Name).ToList()),
+            loads.Count == 0 ? double.NaN : loads.Average(),
+            Sum(list.Select(g => g.MemoryUsedGb)),
+            Sum(list.Select(g => g.MemoryTotalGb)),
+            temps.Count == 0 ? double.NaN : temps.Max(),
+            Sum(list.Select(g => g.PowerW)),
+            Sum(list.Select(g => g.PowerLimitW)));
+    }
+
+    /// <summary>"GPU 1  RTX 5060 Ti  48%  12.1 / 15.9 GB  61 °C  142 W".</summary>
+    private string GpuLine(GpuSample d)
+    {
+        var load = double.IsNaN(d.LoadPercent) ? "–" : d.LoadPercent.ToString("0", Ci) + "%";
+        var memory = d.MemoryUsedGb.ToString("0.0", Ci) + " / " + d.MemoryTotalGb.ToString("0.0", Ci) + " GB";
+        var temp = double.IsNaN(d.TemperatureC) ? "–" : d.TemperatureC.ToString("0", Ci) + " °C";
+        var power = double.IsNaN(d.PowerW) ? "–" : d.PowerW.ToString("0", Ci) + " W";
+        var unused = _monitored is not null && !_monitored.Contains(d.Index) ? "  (not used by this model)" : string.Empty;
+        return $"GPU {d.Index.ToString(Ci)}  {ShortName(d.Name)}  {load}  {memory}  {temp}  {power}{unused}";
+    }
+
+    private static string ShortName(string name)
+        => name.Replace("NVIDIA ", string.Empty).Replace("GeForce ", string.Empty).Trim();
+
+    /// <summary>"RTX 5060 Ti", "2 × RTX 5060 Ti", or "3 GPUs" for mixed cards.</summary>
+    private static string SummaryName(IReadOnlyList<string> names)
+    {
+        if (names.Count == 0) return string.Empty;
+        var shortNames = names.Select(ShortName).ToList();
+        if (shortNames.Count == 1) return shortNames[0];
+        return shortNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1
+            ? $"{shortNames.Count} × {shortNames[0]}"
+            : $"{shortNames.Count} GPUs";
     }
 
     private void OnGpuUnavailable()
     {
-        var hadCard = _gpuSample is not null;
-        _gpuSample = null;
+        var hadCard = _gpuSamples.Count > 0;
+        _gpuSamples.Clear();
         GpuAvailable = false;
+        OnPropertyChanged(nameof(DetectedGpus));
+        OnPropertyChanged(nameof(GpuCount));
         if (hadCard) GpuTotalChanged?.Invoke(); // fit checks fall back to the card picked in Setup
         Refresh();
     }
@@ -426,12 +501,24 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
     private string _gpuName = string.Empty;
     public string GpuName { get => _gpuName; private set => SetProperty(ref _gpuName, value); }
 
-    /// <summary>Card memory in GB, or 0 when nvidia-smi isn't available.</summary>
-    public double GpuTotalGb => _gpuSample?.MemoryTotalGb ?? 0;
+    /// <summary>Memory on all GPUs together in GB, or 0 when nvidia-smi isn't available.</summary>
+    public double GpuTotalGb => _gpuSamples.Values.Sum(g => g.MemoryTotalGb);
 
-    public string GpuSummary => _gpuSample is { } g
-        ? $"{g.Name.Replace("NVIDIA ", string.Empty).Replace("GeForce ", string.Empty)}, {g.MemoryTotalGb:0} GB"
+    /// <summary>Number of GPUs nvidia-smi reports (0 without an NVIDIA driver).</summary>
+    public int GpuCount => _gpuSamples.Count;
+
+    /// <summary>Every GPU nvidia-smi reports, by number, with its short name and memory.</summary>
+    public IReadOnlyList<RigGpu> DetectedGpus
+        => _gpuSamples.Values.Select(g => new RigGpu(g.Index, ShortName(g.Name), g.MemoryTotalGb)).ToList();
+
+    /// <summary>"RTX 5060 Ti, 16 GB", "2 × RTX 5060 Ti, 32 GB" or "3 GPUs, 56 GB".</summary>
+    public string GpuSummary => _gpuSamples.Count > 0
+        ? $"{SummaryName(_gpuSamples.Values.Select(g => g.Name).ToList())}, {GpuTotalGb:0} GB"
         : "Not found (needs an NVIDIA card and driver)";
+
+    private string _gpuDetail = string.Empty;
+    /// <summary>One line per GPU (number, name, load, memory, temperature, power), for tooltips.</summary>
+    public string GpuDetail { get => _gpuDetail; private set => SetProperty(ref _gpuDetail, value); }
 
     private string _refreshText = "0.5 s";
     public string RefreshText { get => _refreshText; private set => SetProperty(ref _refreshText, value); }
@@ -643,11 +730,14 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
         }
 
         // GPU
-        if (_gpuSample is { } g)
+        if (Combined() is { } g)
         {
             GpuLoad = double.IsNaN(g.LoadPercent) ? double.NaN : g.LoadPercent;
             GpuLoadText = double.IsNaN(g.LoadPercent) ? "–" : g.LoadPercent.ToString("0", Ci) + "%";
-            VramText = $"{g.MemoryUsedGb:0.0} GB VRAM in use";
+            var inUse = _monitored is null ? _gpuSamples.Count : _gpuSamples.Keys.Count(k => _monitored.Contains(k));
+            VramText = inUse > 1
+                ? $"{g.MemoryUsedGb:0.0} GB VRAM in use on {inUse} GPUs"
+                : $"{g.MemoryUsedGb:0.0} GB VRAM in use";
             TempText = double.IsNaN(g.TemperatureC) ? "–" : g.TemperatureC.ToString("0", Ci);
             TempLit = double.IsNaN(g.TemperatureC) ? 0 : (int)Math.Clamp(Math.Round(g.TemperatureC / 10), 0, 10);
             PowerText = double.IsNaN(g.PowerW) ? "–" : g.PowerW.ToString("0", Ci);
@@ -664,6 +754,7 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
             PowerText = "–";
             PowerLit = 0;
         }
+        GpuDetail = string.Join(Environment.NewLine, _gpuSamples.Values.Select(GpuLine));
         OnPropertyChanged(nameof(GpuSummary));
         OnPropertyChanged(nameof(GpuTotalGb));
 
