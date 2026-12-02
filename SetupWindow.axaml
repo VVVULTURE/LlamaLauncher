@@ -72,52 +72,77 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- ================= Graphics card ================= -->
+                <!-- ================= Graphics cards ================= -->
                 <Border Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Classes="card">
                     <StackPanel>
                         <DockPanel Margin="0,0,0,6">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <Border Background="{DynamicResource WellBrush}"
                                         BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                                        CornerRadius="12" Padding="10,2" VerticalAlignment="Center">
+                                        CornerRadius="12" Padding="10,2" VerticalAlignment="Center"
+                                        ToolTip.Tip="{Binding Telemetry.GpuDetail}">
                                     <TextBlock Text="{Binding Telemetry.GpuSummary, StringFormat='nvidia-smi: {0}'}" FontSize="12" FontWeight="Medium"/>
                                 </Border>
                                 <Button Classes="small" Content="Use detected" Command="{Binding UseDetectedGpuCommand}"
-                                        ToolTip.Tip="Pick the card nvidia-smi reports for the GPU number under Live gauges."/>
+                                        ToolTip.Tip="List every card nvidia-smi reports, in its order."/>
                             </StackPanel>
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Classes="h" Text="Graphics card"/>
-                                <TextBlock Classes="note" Text="The Garage, Quick tune and tune sheet check which models fit in this card's memory."/>
+                                <TextBlock Classes="h" Text="Graphics cards"/>
+                                <TextBlock Classes="note" TextWrapping="Wrap"
+                                           Text="The Garage, Quick tune and tune sheet check which models fit on the GPUs each model uses."/>
                             </StackPanel>
                         </DockPanel>
 
-                        <Grid ColumnDefinitions="*,12,*" Margin="0,2,0,6">
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Classes="lbl" Text="Series"/>
-                                <ComboBox ItemsSource="{Binding GpuSeriesChoices}"
-                                          SelectedIndex="{Binding GpuSeriesIndex, Mode=TwoWay}"
-                                          HorizontalAlignment="Stretch" MaxDropDownHeight="420"/>
-                            </StackPanel>
-
-                            <StackPanel Grid.Column="2" IsVisible="{Binding IsGpuSeriesPicked}">
-                                <TextBlock Classes="lbl" Text="Card and memory"/>
-                                <ComboBox ItemsSource="{Binding GpuCardChoices}"
-                                          SelectedItem="{Binding SelectedGpuCard, Mode=TwoWay}"
-                                          HorizontalAlignment="Stretch" MaxDropDownHeight="420"/>
-                            </StackPanel>
-
-                            <StackPanel Grid.Column="2" IsVisible="{Binding IsCustomGpu}">
-                                <TextBlock Classes="lbl" Text="Card memory"/>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBox Width="90" HorizontalContentAlignment="Center"
-                                             Text="{Binding CustomGpuMemoryGb}"/>
-                                    <TextBlock Text="GB" VerticalAlignment="Center"/>
+                        <Border Classes="trow" BorderThickness="0">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding GpuAutoDetect}"/>
+                                <StackPanel>
+                                    <TextBlock Text="Detect automatically"/>
+                                    <TextBlock Classes="note" Text="Use every GPU nvidia-smi reports. Turn off to list your cards yourself."/>
                                 </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <StackPanel IsVisible="{Binding IsGpuListShown}" Spacing="6" Margin="0,4,0,6">
+                            <Grid ColumnDefinitions="*,10,*,10,70,10,Auto">
+                                <TextBlock Grid.Column="0" Classes="lbl" Text="Series"/>
+                                <TextBlock Grid.Column="2" Classes="lbl" Text="Card and memory"/>
+                                <TextBlock Grid.Column="4" Classes="lbl" Text="How many"/>
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding GpuSlots}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="*,10,*,10,70,10,Auto" Margin="0,0,0,6">
+                                            <ComboBox Grid.Column="0" ItemsSource="{Binding SeriesChoices}"
+                                                      SelectedIndex="{Binding SeriesIndex, Mode=TwoWay}"
+                                                      HorizontalAlignment="Stretch" MaxDropDownHeight="420"/>
+                                            <ComboBox Grid.Column="2" ItemsSource="{Binding CardChoices}"
+                                                      SelectedItem="{Binding SelectedCard, Mode=TwoWay}"
+                                                      IsVisible="{Binding IsCatalog}"
+                                                      HorizontalAlignment="Stretch" MaxDropDownHeight="420"/>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8"
+                                                        IsVisible="{Binding IsCustom}">
+                                                <TextBox Width="90" HorizontalContentAlignment="Center"
+                                                         Text="{Binding CustomMemoryGb}"/>
+                                                <TextBlock Text="GB each" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <TextBox Grid.Column="4" HorizontalContentAlignment="Center"
+                                                     Text="{Binding Count}" ToolTip.Tip="How many of this card (1 to 16)"/>
+                                            <Button Grid.Column="6" Classes="small" Content="Remove"
+                                                    Command="{Binding RemoveCommand}"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Button Classes="small" Content="+ Add card" Command="{Binding AddGpuSlotCommand}"/>
+                                <TextBlock Classes="note" VerticalAlignment="Center" TextWrapping="Wrap"
+                                           Text="List cards in nvidia-smi order (by PCI slot): the first card is GPU 0."/>
                             </StackPanel>
-                        </Grid>
+                        </StackPanel>
 
                         <TextBlock Classes="ok" Text="{Binding GpuFitSummary}" TextWrapping="Wrap"/>
-                        <TextBlock Classes="note danger" Text="{Binding GpuMismatchText}" Margin="0,3,0,0"
+                        <TextBlock Classes="note danger" Text="{Binding GpuMismatchText}" Margin="0,3,0,0" TextWrapping="Wrap"
                                    IsVisible="{Binding HasGpuMismatch}"/>
                     </StackPanel>
                 </Border>
@@ -171,21 +196,13 @@
                                 <Border DockPanel.Dock="Right" Background="{DynamicResource WellBrush}"
                                         BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                                         CornerRadius="12" Padding="10,2" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Telemetry.GpuSummary}" FontSize="12" FontWeight="Medium"/>
+                                    <TextBlock Text="{Binding Telemetry.GpuSummary}" FontSize="12" FontWeight="Medium"
+                                               ToolTip.Tip="{Binding Telemetry.GpuDetail}"/>
                                 </Border>
                                 <StackPanel>
-                                    <TextBlock Text="GPU"/>
-                                    <TextBlock Classes="note" Text="Read with nvidia-smi"/>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
-
-                        <Border Classes="trow">
-                            <DockPanel>
-                                <TextBox DockPanel.Dock="Right" Width="70" Text="{Binding GpuIndex}" HorizontalContentAlignment="Center"/>
-                                <StackPanel>
-                                    <TextBlock Text="GPU number"/>
-                                    <TextBlock Classes="note" Text="0 is the first card. Only matters with more than one."/>
+                                    <TextBlock Text="GPUs"/>
+                                    <TextBlock Classes="note" TextWrapping="Wrap"
+                                               Text="Every GPU is read with nvidia-smi. The gauges combine the GPUs the running model uses."/>
                                 </StackPanel>
                             </DockPanel>
                         </Border>

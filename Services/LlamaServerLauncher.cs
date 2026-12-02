@@ -43,6 +43,7 @@ public sealed class LlamaServerLauncher
         // host must stay inside its own argument instead of corrupting the command line.
         Add($"--model {QuoteArg(modelPath)}");
         Add($"-ngl {cfg.GpuLayers}");
+        AddGpuSplitArgs(cfg, Add);
         if (cfg.NCpuMoe > 0) Add($"--n-cpu-moe {cfg.NCpuMoe.ToString(Ci)}");
         if (cfg.FlashAttention) Add("-fa on");
         Add($"-c {cfg.ContextSize}");
@@ -140,6 +141,65 @@ public sealed class LlamaServerLauncher
         return sb.ToString();
     }
 
+    /// <summary>
+    /// -sm / -ts / -mg for a profile that spreads over several GPUs. Nothing is added for
+    /// the defaults, so single-GPU command lines are unchanged.
+    /// </summary>
+    private static void AddGpuSplitArgs(ModelConfig cfg, Action<string> add)
+    {
+        var mode = (cfg.SplitMode ?? string.Empty).Trim().ToLowerInvariant();
+        if (mode is GpuPlanner.ModeLayer or GpuPlanner.ModeRow or GpuPlanner.ModeNone) add($"-sm {mode}");
+
+        if (GpuPlanner.FormatSplit(cfg.TensorSplit) is { } split) add($"-ts {split}");
+
+        // --main-gpu counts the GPUs llama-server can see, so with CUDA_VISIBLE_DEVICES set
+        // it is the position in that list, not the nvidia-smi number.
+        if (cfg.MainGpu >= 0)
+        {
+            var devices = GpuPlanner.ParseDevices(cfg.GpuDevices);
+            var position = devices.Count == 0 ? cfg.MainGpu : IndexOf(devices, cfg.MainGpu);
+            if (position >= 0) add($"-mg {position.ToString(Ci)}");
+        }
+    }
+
+    private static int IndexOf(IReadOnlyList<int> list, int value)
+    {
+        for (var i = 0; i < list.Count; i++)
+            if (list[i] == value) return i;
+        return -1;
+    }
+
+    /// <summary>
+    /// Environment for llama-server. A profile that picks GPUs gets CUDA_VISIBLE_DEVICES,
+    /// and any GPU setting gets CUDA_DEVICE_ORDER=PCI_BUS_ID so CUDA numbers the cards the
+    /// way nvidia-smi does (CUDA's own default puts the fastest card first). A variable the
+    /// user has already set in their environment is left alone. Empty for single-GPU defaults.
+    /// </summary>
+    public static IReadOnlyList<KeyValuePair<string, string>> BuildEnvironment(ModelConfig cfg)
+    {
+        var env = new List<KeyValuePair<string, string>>();
+        var devices = GpuPlanner.ParseDevices(cfg.GpuDevices);
+        var touchesGpus = devices.Count > 0 || cfg.MainGpu >= 0 || GpuPlanner.FormatSplit(cfg.TensorSplit) is not null;
+        if (!touchesGpus) return env;
+
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CUDA_DEVICE_ORDER")))
+            env.Add(new KeyValuePair<string, string>("CUDA_DEVICE_ORDER", "PCI_BUS_ID"));
+        if (devices.Count > 0)
+            env.Add(new KeyValuePair<string, string>("CUDA_VISIBLE_DEVICES",
+                string.Join(",", devices.Select(d => d.ToString(Ci)))));
+        return env;
+    }
+
+    /// <summary>The environment as a shell prefix for the command preview ("set A=1 && " on Windows, "A=1 " elsewhere).</summary>
+    public static string EnvironmentPrefix(ModelConfig cfg)
+    {
+        var env = BuildEnvironment(cfg);
+        if (env.Count == 0) return string.Empty;
+        return OperatingSystem.IsWindows()
+            ? string.Concat(env.Select(e => $"set {e.Key}={e.Value} && "))
+            : string.Concat(env.Select(e => $"{e.Key}={e.Value} "));
+    }
+
     public void Start(string serverExePath, ModelConfig cfg, string modelsFolder)
     {
         Stop(); // guarantee a single running server
@@ -160,6 +220,8 @@ public sealed class LlamaServerLauncher
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(serverExePath) ?? Environment.CurrentDirectory
         };
+        var env = BuildEnvironment(cfg);
+        foreach (var (key, value) in env) psi.Environment[key] = value;
 
         var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
         process.OutputDataReceived += (_, e) => { if (e.Data is not null) OutputReceived?.Invoke(e.Data); };
@@ -175,6 +237,7 @@ public sealed class LlamaServerLauncher
         process.BeginErrorReadLine();
         _process = process;
 
+        foreach (var (key, value) in env) OutputReceived?.Invoke($"> {key}={value}");
         OutputReceived?.Invoke($"> {QuoteArg(serverExePath)} {args}");
         if (capsWarning is not null) OutputReceived?.Invoke("WARNING: " + capsWarning);
         ExtraArgs.Expand(cfg.ExtraArgs, modelsFolder, out var note);

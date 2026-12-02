@@ -286,14 +286,16 @@
                                Text="{Binding Telemetry.PromptDetail}" TextTrimming="CharacterEllipsis"/>
 
                     <!-- Right readout -->
-                    <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="598,246,0,0" Width="200">
+                    <StackPanel HorizontalAlignment="Left" VerticalAlignment="Top" Margin="598,246,0,0" Width="200"
+                                ToolTip.Tip="{Binding Telemetry.GpuDetail}">
                         <TextBlock Classes="big" Text="{Binding Telemetry.GpuLoadText}" FontSize="42"
                                    Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center"/>
                         <TextBlock Classes="unit" Text="GPU load" Margin="0,-6,0,0"/>
                     </StackPanel>
                     <TextBlock HorizontalAlignment="Left" VerticalAlignment="Top" Margin="578,420,0,0" Width="240"
                                TextAlignment="Center" FontSize="12.5" Foreground="{DynamicResource SoftTextBrush}"
-                               Text="{Binding Telemetry.VramText}" TextTrimming="CharacterEllipsis"/>
+                               Text="{Binding Telemetry.VramText}" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Telemetry.GpuDetail}"/>
 
                     <!-- Load / Stop -->
                     <Border Classes="ring" Classes.load="{Binding !IsSelectedRunning}"
@@ -738,6 +740,65 @@
                                         <ToggleSwitch IsChecked="{Binding Editor.KvUnified}"/>
                                     </StackPanel>
                                 </Grid>
+                            </Expander>
+
+                            <Expander IsExpanded="True" IsVisible="{Binding IsMultiGpu}">
+                                <Expander.Header>
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <TextBlock Classes="h" FontSize="16" Text="GPUs"/>
+                                        <TextBlock Classes="sub" Text="{Binding Editor.GpuSummary}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" MaxWidth="400"/>
+                                    </StackPanel>
+                                </Expander.Header>
+                                <StackPanel Spacing="8">
+                                    <StackPanel Classes="fld">
+                                        <Grid><TextBlock Classes="lbl" Text="Use these GPUs"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="CUDA_VISIBLE_DEVICES"/></Grid>
+                                        <ItemsControl ItemsSource="{Binding EditorGpuOptions}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <CheckBox Content="{Binding Label}" IsChecked="{Binding IsChecked}" Margin="0,0,18,4"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="14"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="14"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Classes="fld" Grid.Column="0">
+                                            <Grid><TextBlock Classes="lbl" Text="Split mode"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-sm"/></Grid>
+                                            <ComboBox ItemsSource="{Binding Editor.SplitModeChoices}"
+                                                      SelectedIndex="{Binding Editor.SplitModeIndex, Mode=TwoWay}"
+                                                      HorizontalAlignment="Stretch"
+                                                      ToolTip.Tip="Layer suits most setups. Row can be faster on matched cards with a fast link. None keeps the whole model on the main GPU."/>
+                                        </StackPanel>
+                                        <StackPanel Classes="fld" Grid.Column="2">
+                                            <Grid><TextBlock Classes="lbl" Text="Tensor split"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-ts"/></Grid>
+                                            <TextBox Text="{Binding Editor.TensorSplit}" Watermark="Automatic (by free memory)"
+                                                     ToolTip.Tip="Share of the model per GPU in use, in order, such as 3,1 or 1,1,1,1. Leave blank to split by free memory."/>
+                                            <TextBlock Classes="fit over" FontSize="12" TextWrapping="Wrap"
+                                                       Text="Use numbers separated by commas, such as 3,1."
+                                                       IsVisible="{Binding Editor.TensorSplitInvalid}"/>
+                                        </StackPanel>
+                                        <StackPanel Classes="fld" Grid.Column="4">
+                                            <Grid><TextBlock Classes="lbl" Text="Main GPU"/><TextBlock Classes="flag" HorizontalAlignment="Right" Text="-mg"/></Grid>
+                                            <ComboBox ItemsSource="{Binding EditorMainGpuChoices}"
+                                                      SelectedIndex="{Binding EditorMainGpuIndex, Mode=TwoWay}"
+                                                      HorizontalAlignment="Stretch"
+                                                      ToolTip.Tip="Holds the whole model with split mode None, and the scratch buffers with Row."/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Classes="muted" FontSize="12" Text="{Binding EditorGpuPlanText}" TextWrapping="Wrap"/>
+                                </StackPanel>
                             </Expander>
 
                             <Expander IsExpanded="True">

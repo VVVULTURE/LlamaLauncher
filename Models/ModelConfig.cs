@@ -26,6 +26,20 @@ public sealed class ModelConfig
     public bool FlashAttention { get; set; } = true;  // -fa 1
     public int ContextSize { get; set; } = 131072;    // -c
 
+    // ---- Multiple GPUs -----------------------------------------------------
+    /// <summary>
+    /// GPUs this profile runs on, as nvidia-smi numbers ("0,1"). Empty = every GPU.
+    /// Applied through CUDA_VISIBLE_DEVICES, with CUDA_DEVICE_ORDER=PCI_BUS_ID so the
+    /// numbers match nvidia-smi.
+    /// </summary>
+    public string GpuDevices { get; set; } = string.Empty;
+    /// <summary>--split-mode: empty (llama.cpp's default, layer), "layer", "row" or "none".</summary>
+    public string SplitMode { get; set; } = string.Empty;
+    /// <summary>--tensor-split proportions such as "3,1". Empty = in proportion to free memory.</summary>
+    public string TensorSplit { get; set; } = string.Empty;
+    /// <summary>--main-gpu, as an nvidia-smi number. -1 = omit (the first GPU in use).</summary>
+    public int MainGpu { get; set; } = -1;
+
     // ---- Speculative decoding ---------------------------------------------
     public bool SpeculativeEnabled { get; set; } = true;
     public string SpecType { get; set; } = "draft-mtp";

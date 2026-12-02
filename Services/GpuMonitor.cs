@@ -5,8 +5,10 @@ using System.Globalization;
 
 namespace LlamaLauncher.Services;
 
-/// <summary>One reading from nvidia-smi. Any value can be NaN when the driver reports [N/A].</summary>
+/// <summary>One reading for one GPU from nvidia-smi. Any value can be NaN when the driver reports [N/A].</summary>
+/// <param name="Index">nvidia-smi GPU number (PCI bus order, 0 is the first card).</param>
 public sealed record GpuSample(
+    int Index,
     string Name,
     double LoadPercent,
     double MemoryUsedGb,
@@ -16,22 +18,21 @@ public sealed record GpuSample(
     double PowerLimitW);
 
 /// <summary>
-/// Streams GPU load, memory, temperature and power from one long-running
-/// <c>nvidia-smi --query-gpu ... -lms N</c> process, so there is no per-sample process
+/// Streams load, memory, temperature and power for every GPU from one long-running
+/// <c>nvidia-smi --query-gpu ... -lms N</c> process (one line per GPU per interval), so there is no per-sample process
 /// start-up cost. Works on Windows and Linux with an NVIDIA driver; on other hardware
 /// <see cref="Available"/> stays false and no samples arrive.
 /// </summary>
 public sealed class GpuMonitor : IDisposable
 {
     private const string Query =
-        "name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit";
+        "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit";
 
     private Process? _process;
-    private int _gpuIndex;
     private int _intervalMs = 1000; // passed to nvidia-smi as -lms on every (re)start
     private bool _disposed;
 
-    /// <summary>Raised for each sample, on a background thread.</summary>
+    /// <summary>Raised for each sample (one per GPU per interval), on a background thread.</summary>
     public event Action<GpuSample>? SampleReceived;
 
     /// <summary>Raised once when nvidia-smi can't be started or stops, on a background thread.</summary>
@@ -39,9 +40,8 @@ public sealed class GpuMonitor : IDisposable
 
     public bool Available { get; private set; }
 
-    public void Start(int gpuIndex, int intervalMs)
+    public void Start(int intervalMs)
     {
-        _gpuIndex = Math.Max(0, gpuIndex);
         _intervalMs = Math.Clamp(intervalMs, 250, 5000);
         Restart();
     }
@@ -55,7 +55,7 @@ public sealed class GpuMonitor : IDisposable
         {
             FileName = "nvidia-smi",
             Arguments = string.Create(CultureInfo.InvariantCulture,
-                $"--query-gpu={Query} --format=csv,noheader,nounits -i {_gpuIndex} -lms {_intervalMs}"),
+                $"--query-gpu={Query} --format=csv,noheader,nounits -lms {_intervalMs}"),
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -92,16 +92,18 @@ public sealed class GpuMonitor : IDisposable
         }
     }
 
-    /// <summary>Parses one CSV line such as "NVIDIA GeForce RTX 5060 Ti, 97, 14950, 16311, 61, 142.31, 180.00".</summary>
+    /// <summary>Parses one CSV line such as "0, NVIDIA GeForce RTX 5060 Ti, 97, 14950, 16311, 61, 142.31, 180.00".</summary>
     public static bool TryParse(string line, out GpuSample sample)
     {
         sample = null!;
         var parts = line.Split(',');
-        if (parts.Length < 7) return false;
+        if (parts.Length < 8) return false;
+        if (!int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var index) || index < 0)
+            return false;
 
         // The GPU name can't contain commas in practice, but take the last six fields to be safe.
         var n = parts.Length;
-        var name = string.Join(",", parts[..(n - 6)]).Trim();
+        var name = string.Join(",", parts[1..(n - 6)]).Trim();
 
         static double Num(string s)
         {
@@ -114,6 +116,7 @@ public sealed class GpuMonitor : IDisposable
         if (double.IsNaN(memTotalMb)) return false;
 
         sample = new GpuSample(
+            index,
             name,
             Num(parts[n - 6]),
             memUsedMb / 1024.0,
