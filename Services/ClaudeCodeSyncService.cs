@@ -255,7 +255,8 @@ public sealed class ClaudeCodeSyncService
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
             var writeOptions = new JsonSerializerOptions { WriteIndented = true };
-            File.WriteAllText(path, rootObj.ToJsonString(writeOptions) + Environment.NewLine);
+            // Temp file + rename, so a crash mid-write can never leave a truncated settings file.
+            AtomicFile.WriteAllText(path, rootObj.ToJsonString(writeOptions) + Environment.NewLine);
             return true;
         }
         catch (Exception ex)

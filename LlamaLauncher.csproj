@@ -30,6 +30,18 @@
     <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 
+  <!-- The test project lives in tests/; keep its sources out of the app build. -->
+  <ItemGroup>
+    <Compile Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+    <None Remove="tests\**" />
+    <AvaloniaXaml Remove="tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="LlamaLauncher.Tests" />
+  </ItemGroup>
+
   <ItemGroup>
     <AvaloniaResource Include="app.ico" />
     <!-- Bundled fonts (SIL Open Font License 1.1; licences in Assets/Fonts). -->

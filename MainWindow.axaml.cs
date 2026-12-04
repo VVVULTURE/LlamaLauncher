@@ -60,7 +60,9 @@ public partial class MainWindow : Window
                    "its provider, model entry, context, active model, and agent-tool selections " +
                    "(unchecked MCP servers are disabled, not deleted). Claude Code gets the " +
                    "server URL, model name, and context window in its settings \"env\" block; " +
-                   "its other settings are kept, and Restore Anthropic undoes it." +
+                   "its other settings are kept, and Restore Anthropic undoes it. Kilo gets its " +
+                   "provider, model entry, context, active model, MCP servers and tool permissions; " +
+                   "your original Kilo file is copied to a .llamalauncher.bak file first." +
                    Environment.NewLine + Environment.NewLine + paths
         };
 

@@ -155,8 +155,12 @@ public sealed partial class MainViewModel
     private string _claudeCodeStatus = string.Empty;
     public string ClaudeCodeStatus { get => _claudeCodeStatus; private set => SetProperty(ref _claudeCodeStatus, value); }
 
+    private string _kiloStatus = string.Empty;
+    public string KiloStatus { get => _kiloStatus; private set => SetProperty(ref _kiloStatus, value); }
+
     public bool OpenCodeOn => !string.IsNullOrWhiteSpace(OpenCodePath) && SyncOpenCode;
     public bool ClaudeCodeOn => !string.IsNullOrWhiteSpace(ClaudeCodePath) && SyncClaudeCode;
+    public bool KiloOn => !string.IsNullOrWhiteSpace(KiloPath) && SyncKilo;
 
     private void UpdateClientStatuses()
     {
@@ -172,8 +176,15 @@ public sealed partial class MainViewModel
                  || ClaudeCodeStatus.StartsWith("Sync on load", StringComparison.Ordinal))
             ClaudeCodeStatus = "Points at the model when it loads";
 
+        if (string.IsNullOrWhiteSpace(KiloPath)) KiloStatus = "Off: set the Kilo config in Setup";
+        else if (!SyncKilo) KiloStatus = "Sync on load is off";
+        else if (string.IsNullOrEmpty(KiloStatus) || KiloStatus.StartsWith("Off", StringComparison.Ordinal)
+                 || KiloStatus.StartsWith("Sync on load", StringComparison.Ordinal))
+            KiloStatus = "Syncs when a model loads";
+
         OnPropertyChanged(nameof(OpenCodeOn));
         OnPropertyChanged(nameof(ClaudeCodeOn));
+        OnPropertyChanged(nameof(KiloOn));
     }
 
     // ---- Load / Stop button -------------------------------------------------------------

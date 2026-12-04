@@ -166,7 +166,7 @@
             <DockPanel Grid.Column="0" Margin="20,16,10,8">
                 <StackPanel DockPanel.Dock="Top">
                     <TextBlock Classes="h" Text="Agent tools"/>
-                    <TextBlock Classes="sub" Text="Turned on in opencode.json when you load" Margin="0,2,0,8"/>
+                    <TextBlock Classes="sub" Text="Turned on in opencode.json and the Kilo config when you load" Margin="0,2,0,8"/>
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,10,0,0">
@@ -188,12 +188,26 @@
                             </StackPanel>
                         </DockPanel>
                     </Border>
+                    <Border Classes="card" Padding="12,8">
+                        <DockPanel>
+                            <Ellipse Classes="dot" Classes.on="{Binding KiloOn}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                            <StackPanel>
+                                <TextBlock Text="Kilo" FontWeight="SemiBold" FontSize="13.5"/>
+                                <TextBlock Classes="sub" Text="{Binding KiloStatus}" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
                 </StackPanel>
 
                 <Button DockPanel.Dock="Bottom" Classes="small outline" HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Center" Margin="0,10,0,0"
                         Content="Apply tools to opencode.json now" Command="{Binding ApplyOpenCodeFeaturesCommand}"
                         ToolTip.Tip="Writes these selections to opencode.json without loading a model. Restart OpenCode afterwards."/>
+
+                <Button DockPanel.Dock="Bottom" Classes="small outline" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center" Margin="0,10,0,0"
+                        Content="Apply tools to Kilo now" Command="{Binding ApplyKiloFeaturesCommand}"
+                        ToolTip.Tip="Writes the MCP servers and tool permissions to the Kilo config without loading a model. Restart Kilo afterwards."/>
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
                     <StackPanel>

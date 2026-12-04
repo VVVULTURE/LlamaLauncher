@@ -15,6 +15,8 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly LlamaServerLauncher _launcher = new();
     private readonly OpenCodeSyncService _openCode = new();
     private readonly ClaudeCodeSyncService _claudeCode = new();
+    private readonly KiloCli _kiloCli = new();
+    private readonly KiloSyncService _kilo;
     private readonly PresetIniService _presetIni = new();
     private readonly ChatTemplateService _chatTemplate = new();
 
@@ -33,6 +35,13 @@ public sealed partial class MainViewModel : ObservableObject
 
     public MainViewModel()
     {
+        _kilo = new KiloSyncService(_kiloCli);
+        ApplyKiloFeaturesCommand = new RelayCommand(_ => ApplyKiloFeatures());
+        ApplyKiloCommand = new RelayCommand(_ => ApplyKilo(), _ => CanApplyKilo());
+        UseDefaultKiloPathCommand = new RelayCommand(_ => KiloPath = KiloSyncService.DefaultConfigPath());
+        InitializeGitHubCommands();
+        foreach (var tool in KiloPermissions.Tools)
+            KiloPermissionOptions.Add(new KiloPermissionOption(tool));
         SaveCommand = new RelayCommand(_ => Save(), _ => Editor is not null);
         CancelCommand = new RelayCommand(_ => Cancel(), _ => Editor is { IsDirty: true });
         LoadCommand = new RelayCommand(_ => LoadModel(), _ => CanLoad());
@@ -85,6 +94,9 @@ public sealed partial class MainViewModel : ObservableObject
     public RelayCommand ApplyClaudeCodeCommand { get; }
     public RelayCommand RestoreClaudeCodeCommand { get; }
     public RelayCommand UseDefaultClaudeCodePathCommand { get; }
+    public RelayCommand ApplyKiloFeaturesCommand { get; }
+    public RelayCommand ApplyKiloCommand { get; }
+    public RelayCommand UseDefaultKiloPathCommand { get; }
 
     // ---- Bound state -------------------------------------------------------
     public ObservableCollection<ModelListItem> Models { get; } = new();
@@ -167,6 +179,35 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>YOLO-DANGEROUS for Claude Code (permissions.defaultMode = bypassPermissions).</summary>
     public bool ClaudeCodeYolo { get => _claudeCodeYolo; set => SetProperty(ref _claudeCodeYolo, value); }
 
+    private string _kiloPath = string.Empty;
+    /// <summary>Kilo config (kilo.json / kilo.jsonc) to keep pointed at the loaded model. Empty = off.</summary>
+    public string KiloPath
+    {
+        get => _kiloPath;
+        set
+        {
+            if (SetProperty(ref _kiloPath, value))
+            {
+                ApplyKiloCommand?.RaiseCanExecuteChanged();
+                UpdateClientStatuses();
+            }
+        }
+    }
+
+    private bool _syncKilo = true;
+    public bool SyncKilo { get => _syncKilo; set => SetProperty(ref _syncKilo, value); }
+
+    private bool _kiloYolo;
+    /// <summary>YOLO-DANGEROUS for Kilo: a permission block that allows every tool.</summary>
+    public bool KiloYolo { get => _kiloYolo; set => SetProperty(ref _kiloYolo, value); }
+
+    /// <summary>One allow/ask/deny choice per Kilo tool, shown in Setup.</summary>
+    public ObservableCollection<KiloPermissionOption> KiloPermissionOptions { get; } = new();
+
+    private string _kiloCliStatus = "Checking for the Kilo CLI...";
+    /// <summary>Whether the Kilo CLI was found (and its version); shown in Setup.</summary>
+    public string KiloCliStatus { get => _kiloCliStatus; private set => SetProperty(ref _kiloCliStatus, value); }
+
     private string _presetIniPath = string.Empty;
     public string PresetIniPath { get => _presetIniPath; set => SetProperty(ref _presetIniPath, value); }
 
@@ -206,6 +247,16 @@ public sealed partial class MainViewModel : ObservableObject
         ClaudeCodePath = _config.ClaudeCodeSettingsPath;
         SyncClaudeCode = _config.SyncClaudeCodeOnLoad;
         ClaudeCodeYolo = _config.ClaudeCodeYoloDangerous;
+        KiloPath = _config.KiloConfigPath;
+        SyncKilo = _config.SyncKiloOnLoad;
+        KiloYolo = _config.KiloYoloDangerous;
+        foreach (var option in KiloPermissionOptions)
+            option.Selected = _config.KiloPermissions is { } saved && saved.TryGetValue(option.Key, out var action)
+                              && KiloPermissions.IsValidAction(action)
+                ? action
+                : KiloPermissions.NotManaged;
+        RefreshKiloCliStatus();
+        LoadGitHubSettings();
         CheckUpdatesOnStartup = _config.CheckForUpdatesOnStartup;
         LoadClusterSettings();
 
@@ -263,6 +314,13 @@ public sealed partial class MainViewModel : ObservableObject
         _config.ClaudeCodeSettingsPath = ClaudeCodePath;
         _config.SyncClaudeCodeOnLoad = SyncClaudeCode;
         _config.ClaudeCodeYoloDangerous = ClaudeCodeYolo;
+        _config.KiloConfigPath = KiloPath;
+        _config.SyncKiloOnLoad = SyncKilo;
+        _config.KiloYoloDangerous = KiloYolo;
+        _config.KiloPermissions = KiloPermissionOptions
+            .Where(o => KiloPermissions.IsValidAction(o.Selected))
+            .ToDictionary(o => o.Key, o => o.Selected, StringComparer.Ordinal);
+        SaveGitHubSettings();
         _config.CheckForUpdatesOnStartup = CheckUpdatesOnStartup;
         _config.EnabledMcpServers = McpServers.Where(o => o.IsEnabled).Select(o => o.Id).ToList();
         SaveClusterSettings();
@@ -590,6 +648,122 @@ public sealed partial class MainViewModel : ObservableObject
         ClaudeCodeStatus = "Using Anthropic (restored)";
     }
 
+    // ---- Kilo --------------------------------------------------------------------------
+
+    private void RefreshKiloCliStatus()
+    {
+        _ = Task.Run(() =>
+        {
+            var installed = _kiloCli.IsInstalled;
+            var version = installed ? _kiloCli.Version : null;
+            Dispatch(() => KiloCliStatus = !installed
+                ? "Kilo CLI not found: configs are written without Kilo validating them first."
+                : version is null
+                    ? "Kilo CLI found (version unknown): configs are checked by Kilo before writing."
+                    : $"Kilo CLI {version} found: configs are checked by Kilo before writing.");
+        });
+    }
+
+    /// <summary>Snapshot of the MCP and permission selections for the Kilo sync service.</summary>
+    private KiloFeatures BuildKiloFeatures()
+        => new(McpCatalog.All,
+               new HashSet<string>(McpServers.Where(o => o.IsEnabled).Select(o => o.Id),
+                                   StringComparer.OrdinalIgnoreCase),
+               KiloYolo,
+               KiloPermissionOptions
+                   .Where(o => KiloPermissions.IsValidAction(o.Selected))
+                   .ToDictionary(o => o.Key, o => o.Selected, StringComparer.Ordinal));
+
+    private string DescribeKiloFeatures()
+    {
+        var names = McpServers.Where(o => o.IsEnabled).Select(o => o.DisplayName).ToList();
+        var mcp = names.Count == 0 ? "none" : string.Join(", ", names);
+        var perms = KiloPermissionOptions.Where(o => KiloPermissions.IsValidAction(o.Selected)).ToList();
+        var permText = KiloYolo
+            ? "YOLO-DANGEROUS ON - every tool runs without asking (shell, edits, outside-project access)"
+            : perms.Count == 0
+                ? "unchanged"
+                : string.Join(", ", perms.Select(o => $"{o.Key}={o.Selected}"));
+        return $"MCP servers enabled: {mcp}\nPermissions: {permText}";
+    }
+
+    private string DescribeKilo(ModelConfig cfg)
+    {
+        var imageNote = ExtraArgs.HasVision(cfg.ExtraArgs, ModelsFolder) ? ", image input" : string.Empty;
+        return $"Kilo: model {cfg.Alias} (context {cfg.ContextSize}{imageNote})\n{DescribeKiloFeatures()}";
+    }
+
+    /// <summary>Writes the Kilo config for <paramref name="cfg"/> off the UI thread (it runs kilo config check).</summary>
+    private async Task SyncKiloForAsync(ModelConfig cfg)
+    {
+        var path = KiloPath;
+        var features = BuildKiloFeatures();
+        var vision = ExtraArgs.HasVision(cfg.ExtraArgs, ModelsFolder);
+        var result = await Task.Run(() => _kilo.Sync(path, cfg.Alias, cfg.ProfileName, cfg.ContextSize,
+                                                     cfg.Host, cfg.Port, features, vision: vision));
+        AppendLog("Kilo: " + result.Message);
+        KiloStatus = result.Ok
+            ? (result.Wrote ? $"Synced, context {cfg.ContextSize:N0}" : "Already up to date")
+            : "Not synced: " + result.Message;
+        if (result.Wrote)
+            AppendLog("Kilo: restart Kilo (or start a new session) to pick up the model.");
+    }
+
+    private bool CanApplyKilo()
+        => !string.IsNullOrWhiteSpace(KiloPath) && ClaudeCodeTarget() is not null;
+
+    /// <summary>Points Kilo at the running (or selected) profile without relaunching the server.</summary>
+    private async void ApplyKilo()
+    {
+        var cfg = ClaudeCodeTarget(); // same rule as Claude Code: the running profile, else the selection
+        if (cfg is null)
+        {
+            AppendLog("Kilo: select a saved profile first.");
+            return;
+        }
+
+        try
+        {
+            PersistSettings();
+            var proceed = ConfirmConfigSync is null ||
+                          await ConfirmConfigSync(KiloPath, DescribeKilo(cfg));
+            if (proceed)
+                await SyncKiloForAsync(cfg);
+            else
+                AppendLog("Kilo: update skipped (declined).");
+        }
+        catch (Exception ex)
+        {
+            // async void: an escaping exception would end the process.
+            AppendLog($"Kilo: update failed: {SecretMask.Mask(ex.Message)}");
+        }
+    }
+
+    /// <summary>Writes only the MCP and permission selections to the Kilo config (no model change).</summary>
+    private async void ApplyKiloFeatures()
+    {
+        if (string.IsNullOrWhiteSpace(KiloPath))
+        {
+            AppendLog("Kilo: set the Kilo config path in Setup first.");
+            return;
+        }
+
+        try
+        {
+            PersistSettings();
+            var path = KiloPath;
+            var features = BuildKiloFeatures();
+            var result = await Task.Run(() => _kilo.ApplyFeatures(path, features));
+            AppendLog("Kilo: " + result.Message);
+            if (result.Wrote)
+                AppendLog("Kilo: restart Kilo to load the new tools.");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"Kilo: update failed: {SecretMask.Mask(ex.Message)}");
+        }
+    }
+
     /// <summary>True while a Load is stopping the old server and starting the new one.</summary>
     private bool _starting;
 
@@ -653,8 +827,9 @@ public sealed partial class MainViewModel : ObservableObject
 
             var syncOpenCode = SyncOpenCode && !string.IsNullOrWhiteSpace(OpenCodePath);
             var syncClaudeCode = SyncClaudeCode && !string.IsNullOrWhiteSpace(ClaudeCodePath);
+            var syncKilo = SyncKilo && !string.IsNullOrWhiteSpace(KiloPath);
 
-            if (syncOpenCode || syncClaudeCode)
+            if (syncOpenCode || syncClaudeCode || syncKilo)
             {
                 var files = new List<string>();
                 var parts = new List<string>();
@@ -669,6 +844,11 @@ public sealed partial class MainViewModel : ObservableObject
                     files.Add(ClaudeCodePath);
                     parts.Add(DescribeClaudeCode(cfg));
                 }
+                if (syncKilo)
+                {
+                    files.Add(KiloPath);
+                    parts.Add(DescribeKilo(cfg));
+                }
 
                 var proceed = ConfirmConfigSync is null ||
                               await ConfirmConfigSync(string.Join("\n", files), string.Join("\n\n", parts));
@@ -682,6 +862,7 @@ public sealed partial class MainViewModel : ObservableObject
                     AppendLog($"Agent config update skipped: \"{cfg.ProfileName}\" is no longer running.");
                     if (syncOpenCode) OpenCodeStatus = "Skipped: server stopped";
                     if (syncClaudeCode) ClaudeCodeStatus = "Skipped: server stopped";
+                    if (syncKilo) KiloStatus = "Skipped: server stopped";
                 }
                 else if (proceed)
                 {
@@ -697,12 +878,15 @@ public sealed partial class MainViewModel : ObservableObject
                     }
                     if (syncClaudeCode)
                         SyncClaudeCodeFor(cfg);
+                    if (syncKilo)
+                        await SyncKiloForAsync(cfg);
                 }
                 else
                 {
                     AppendLog("Agent config update skipped (declined).");
                     if (syncOpenCode) OpenCodeStatus = "Skipped for this load";
                     if (syncClaudeCode) ClaudeCodeStatus = "Skipped for this load";
+                    if (syncKilo) KiloStatus = "Skipped for this load";
                 }
             }
         }
@@ -801,6 +985,7 @@ public sealed partial class MainViewModel : ObservableObject
         DeleteProfileCommand.RaiseCanExecuteChanged();
         FixTemplateCommand.RaiseCanExecuteChanged();
         ApplyClaudeCodeCommand.RaiseCanExecuteChanged();
+        ApplyKiloCommand.RaiseCanExecuteChanged();
         RestoreClaudeCodeCommand.RaiseCanExecuteChanged();
     }
 
