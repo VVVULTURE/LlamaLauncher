@@ -11,7 +11,8 @@ namespace LlamaLauncher.Services;
 /// <para>
 /// Only the keys in <see cref="ManagedEnvKeys"/> are written or removed; every other
 /// setting in the file is kept as is. <see cref="Restore"/> removes those keys again so
-/// Claude Code goes back to Anthropic's servers.
+/// Claude Code goes back to Anthropic's servers. Writes are atomic and the original file is
+/// kept as settings.json.llamalauncher.bak (see <see cref="AgentConfigFile"/>).
 /// </para>
 /// </summary>
 public sealed class ClaudeCodeSyncService
@@ -19,7 +20,7 @@ public sealed class ClaudeCodeSyncService
     public readonly record struct Result(bool Changed, string Message);
 
     private const string SchemaUrl = "https://json.schemastore.org/claude-code-settings.json";
-    private const string BackupSuffix = ".llamalauncher.bak";
+    private const string Label = "Claude Code settings";
 
     // Claude Code's documented env vars (code.claude.com/docs/en/env-vars).
     private const string BaseUrl = "ANTHROPIC_BASE_URL";
@@ -68,10 +69,9 @@ public sealed class ClaudeCodeSyncService
         if (context <= 0)
             return new Result(false, "Profile has no context size; Claude Code needs the window size.");
 
-        if (!TryLoad(settingsPath, out var rootObj, out var existed, out var error))
+        if (!AgentConfigFile.TryLoad(settingsPath, SchemaUrl, Label,
+                out var rootObj, out var existed, out var hadComments, out var error))
             return new Result(false, error);
-
-        var backupNote = existed ? BackupOnce(settingsPath) : string.Empty;
 
         if (rootObj["env"] is not JsonObject env)
         {
@@ -103,9 +103,10 @@ public sealed class ClaudeCodeSyncService
             env.Remove(AutoCompactWindow); // below 100K it would clamp UP to 100K and overflow
         env[MaxOutput] = output.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-        var yoloNote = ApplyYolo(rootObj, yoloDangerous);
+        var plan = new YoloPlan();
+        var yoloNote = ApplyYolo(rootObj, yoloDangerous, settingsPath, plan);
 
-        if (!TrySave(settingsPath, rootObj, out error))
+        if (!Save(settingsPath, rootObj, plan, out var backupNote, out error))
             return new Result(false, error);
 
         var verb = existed ? "Updated" : "Created";
@@ -114,7 +115,7 @@ public sealed class ClaudeCodeSyncService
         if (alias.StartsWith("claude-", StringComparison.OrdinalIgnoreCase))
             note += ". WARNING: Claude Code ignores the context override for aliases starting " +
                     "with \"claude-\"; rename the profile alias";
-        return new Result(true, note + backupNote + ".");
+        return new Result(true, note + backupNote + AgentConfigFile.CommentsNote(settingsPath, hadComments) + ".");
     }
 
     /// <summary>
@@ -128,7 +129,8 @@ public sealed class ClaudeCodeSyncService
         if (!File.Exists(settingsPath))
             return new Result(false, $"{settingsPath} does not exist; nothing to restore.");
 
-        if (!TryLoad(settingsPath, out var rootObj, out _, out var error))
+        if (!AgentConfigFile.TryLoad(settingsPath, SchemaUrl, Label,
+                out var rootObj, out _, out var hadComments, out var error))
             return new Result(false, error);
 
         var removed = 0;
@@ -140,128 +142,107 @@ public sealed class ClaudeCodeSyncService
                 rootObj.Remove("env");
         }
 
-        var yoloNote = ApplyYolo(rootObj, enable: false);
+        var plan = new YoloPlan();
+        var yoloNote = ApplyYolo(rootObj, enable: false, settingsPath, plan);
 
-        if (!TrySave(settingsPath, rootObj, out error))
+        if (removed == 0 && !plan.DeleteStashAfterSave)
+            return new Result(false, "Claude Code was not pointed at a local model; nothing to restore.");
+
+        if (!Save(settingsPath, rootObj, plan, out _, out error))
             return new Result(false, error);
 
-        var backup = settingsPath + BackupSuffix;
+        var backup = settingsPath + AgentConfigFile.PristineSuffix;
         var backupNote = File.Exists(backup) ? $"; your original file is still at {backup}" : string.Empty;
         return new Result(true,
-            $"Restored Claude Code to Anthropic: removed {removed} local-model setting(s); {yoloNote}{backupNote}.");
+            $"Restored Claude Code to Anthropic: removed {removed} local-model setting(s); {yoloNote}{backupNote}" +
+            AgentConfigFile.CommentsNote(settingsPath, hadComments) + ".");
     }
 
     // ---- YOLO-DANGEROUS ----------------------------------------------------
 
+    private const string SkipPromptKey = "skipDangerousModePermissionPrompt";
+
+    /// <summary>What ApplyYolo needs done around the save.</summary>
+    private sealed class YoloPlan
+    {
+        public JsonObject? StashToWrite;
+        public bool DeleteStashAfterSave;
+    }
+
     /// <summary>
     /// On: permissions.defaultMode = bypassPermissions (every tool runs without asking) and
-    /// skips the startup confirmation. Off: removes both, but only when the mode is still
-    /// bypassPermissions, so a mode you chose yourself (acceptEdits, plan...) is kept.
+    /// skips the startup confirmation, first stashing the values it replaces beside the file.
+    /// Off: when the mode is still bypassPermissions, puts the stashed values back (or removes
+    /// both keys when there is no stash), so a mode you chose yourself (acceptEdits, plan...)
+    /// survives a YOLO on/off round trip.
     /// </summary>
-    private static string ApplyYolo(JsonObject rootObj, bool enable)
+    private static string ApplyYolo(JsonObject rootObj, bool enable, string path, YoloPlan plan)
     {
+        var perms = rootObj["permissions"] as JsonObject;
+        var isBypass = perms?["defaultMode"] is JsonValue mode &&
+                       mode.TryGetValue<string>(out var m) &&
+                       string.Equals(m, BypassMode, StringComparison.Ordinal);
+
         if (enable)
         {
-            if (rootObj["permissions"] is not JsonObject permissions)
+            if (!isBypass)
             {
-                permissions = new JsonObject();
-                rootObj["permissions"] = permissions;
+                var stash = new JsonObject();
+                if (perms?["defaultMode"] is JsonNode oldMode) stash["defaultMode"] = oldMode.DeepClone();
+                if (rootObj[SkipPromptKey] is JsonNode oldSkip) stash[SkipPromptKey] = oldSkip.DeepClone();
+                plan.StashToWrite = stash;
             }
-            permissions["defaultMode"] = BypassMode;
-            rootObj["skipDangerousModePermissionPrompt"] = true;
+
+            if (perms is null)
+            {
+                perms = new JsonObject();
+                rootObj["permissions"] = perms;
+            }
+            perms["defaultMode"] = BypassMode;
+            rootObj[SkipPromptKey] = true;
             return "YOLO-DANGEROUS on (bypassPermissions)";
         }
 
-        if (rootObj["permissions"] is JsonObject perms &&
-            perms["defaultMode"] is JsonValue mode &&
-            mode.TryGetValue<string>(out var m) &&
-            string.Equals(m, BypassMode, StringComparison.Ordinal))
-        {
-            perms.Remove("defaultMode");
-            if (perms.Count == 0)
-                rootObj.Remove("permissions");
-            rootObj.Remove("skipDangerousModePermissionPrompt");
-            return "YOLO-DANGEROUS off (bypassPermissions removed)";
-        }
+        if (!isBypass)
+            return "YOLO-DANGEROUS off";
 
-        return "YOLO-DANGEROUS off";
+        plan.DeleteStashAfterSave = true;
+        AgentConfigFile.TryReadStash(path, out var saved);
+
+        if (saved?["defaultMode"] is JsonNode restoredMode)
+            perms!["defaultMode"] = restoredMode.DeepClone();
+        else
+            perms!.Remove("defaultMode");
+        if (perms.Count == 0)
+            rootObj.Remove("permissions");
+
+        if (saved?[SkipPromptKey] is JsonNode restoredSkip)
+            rootObj[SkipPromptKey] = restoredSkip.DeepClone();
+        else
+            rootObj.Remove(SkipPromptKey);
+
+        return saved is not null && saved.Count > 0
+            ? "YOLO-DANGEROUS off (your previous permission mode restored)"
+            : "YOLO-DANGEROUS off (bypassPermissions removed)";
     }
 
     // ---- File I/O ----------------------------------------------------------
 
-    /// <summary>
-    /// The first time LlamaLauncher changes an existing settings file, copies it to
-    /// settings.json.llamalauncher.bak so the original can always be recovered.
-    /// </summary>
-    private static string BackupOnce(string path)
+    /// <summary>Stash first (so no setting is replaced without a copy), then the file, then drop a used stash.</summary>
+    private static bool Save(string path, JsonObject rootObj, YoloPlan plan, out string backupNote, out string error)
     {
-        var backup = path + BackupSuffix;
-        if (File.Exists(backup)) return string.Empty;
-
-        try
+        backupNote = string.Empty;
+        if (plan.StashToWrite is not null && AgentConfigFile.WriteStash(path, plan.StashToWrite) is { } stashError)
         {
-            File.Copy(path, backup, overwrite: false);
-            return $"; backed up your previous settings to {backup}";
-        }
-        catch (Exception ex)
-        {
-            return $"; could not back up the previous settings ({ex.Message})";
-        }
-    }
-
-    private static bool TryLoad(string path, out JsonObject rootObj, out bool existed, out string error)
-    {
-        error = string.Empty;
-        existed = File.Exists(path);
-
-        if (!existed)
-        {
-            rootObj = new JsonObject { ["$schema"] = SchemaUrl };
-            return true;
-        }
-
-        try
-        {
-            var text = File.ReadAllText(path);
-            var docOptions = new JsonDocumentOptions
-            {
-                AllowTrailingCommas = true,
-                CommentHandling = JsonCommentHandling.Skip
-            };
-            var parsed = string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text, documentOptions: docOptions);
-            if (parsed is not null and not JsonObject)
-            {
-                rootObj = new JsonObject();
-                error = "Claude Code settings file is not a JSON object; not touching it.";
-                return false;
-            }
-            rootObj = parsed as JsonObject ?? new JsonObject { ["$schema"] = SchemaUrl };
-            return true;
-        }
-        catch (Exception ex)
-        {
-            rootObj = new JsonObject();
-            error = $"Failed to parse Claude Code settings: {ex.Message}";
+            error = $"Could not save a copy of your permission settings ({stashError}); {Label} were not changed.";
             return false;
         }
-    }
 
-    private static bool TrySave(string path, JsonObject rootObj, out string error)
-    {
-        error = string.Empty;
-        try
-        {
-            var dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-            var writeOptions = new JsonSerializerOptions { WriteIndented = true };
-            File.WriteAllText(path, rootObj.ToJsonString(writeOptions) + Environment.NewLine);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            error = $"Failed to write Claude Code settings: {ex.Message}";
+        if (!AgentConfigFile.TrySave(path, rootObj, Label, out backupNote, out error))
             return false;
-        }
+
+        if (plan.DeleteStashAfterSave)
+            AgentConfigFile.DeleteStash(path);
+        return true;
     }
 }

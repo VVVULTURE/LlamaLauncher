@@ -1,0 +1,153 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
+using LlamaLauncher.Services;
+using LlamaLauncher.ViewModels;
+using Xunit;
+using Xunit.Abstractions;
+
+[assembly: AvaloniaTestApplication(typeof(LlamaLauncher.Tests.TestAppBuilder))]
+
+namespace LlamaLauncher.Tests;
+
+public static class TestAppBuilder
+{
+    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
+        .WithInterFont()
+        .UseSkia()
+        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
+}
+
+/// <summary>
+/// Renders the real windows headlessly. This proves the XAML (including the new Kilo cards) loads,
+/// binds, and draws; it is not a substitute for looking at the app on screen.
+/// </summary>
+public class UiSmokeTests(ITestOutputHelper output)
+{
+    public static string ShotDir => Path.Combine(AppContext.BaseDirectory, "screenshots");
+
+    private static IEnumerable<T> All<T>(Control root) where T : Control
+        => root.GetVisualDescendants().OfType<T>();
+
+    private static double kiloHeaderTop(ScrollViewer scroller, Control header)
+        => header.TranslatePoint(new Point(0, 0), (Visual)scroller.Content!)?.Y ?? 0;
+
+    [AvaloniaFact]
+    public void SetupWindow_ShowsKiloCard_WithOneRowPerPermission_AndRenders()
+    {
+        var vm = new MainViewModel { KiloPath = Path.Combine(Path.GetTempPath(), "kilo-ui-smoke", "kilo.json") };
+        var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
+        win.Show();
+
+        var texts = All<TextBlock>(win).Select(t => t.Text ?? "").ToList();
+        Assert.Contains(texts, t => t.Contains("Kilo", StringComparison.OrdinalIgnoreCase));
+
+        var combos = All<ComboBox>(win).Where(c => c.ItemsSource is IEnumerable<string> s && s.Contains(KiloPermissions.NotManaged)).ToList();
+        Assert.Equal(KiloPermissions.Tools.Count, combos.Count);
+        Assert.All(combos, c => Assert.Equal(KiloPermissions.NotManaged, c.SelectedItem));
+
+        Assert.DoesNotContain(vm.KiloPermissionOptions, o => o.Key == "write");   // see KiloPermissions.Tools comment
+
+        Directory.CreateDirectory(ShotDir);
+        var frame = win.CaptureRenderedFrame();
+        Assert.NotNull(frame);
+        var path = Path.Combine(ShotDir, "setup.png");
+        frame!.Save(path);
+        output.WriteLine("screenshot: " + path);
+
+        // The window is taller than the headless screen: scroll to the bottom, where the Kilo card is.
+        var scroller = All<ScrollViewer>(win).OrderByDescending(v => v.Extent.Height).First();
+        var kiloTop = kiloHeaderTop(scroller, All<TextBlock>(win).First(t => t.Text == "Kilo"));
+        scroller.Offset = new Vector(0, Math.Max(0, kiloTop - 8));
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        var kiloShot = Path.Combine(ShotDir, "setup-kilo.png");
+        win.CaptureRenderedFrame()!.Save(kiloShot);
+        output.WriteLine($"screenshot: {kiloShot} (scroll extent {scroller.Extent.Height}, viewport {scroller.Viewport.Height})");
+        win.Close();
+    }
+
+    [AvaloniaFact]
+    public void ChoosingAPermission_FlowsToTheViewModel()
+    {
+        var vm = new MainViewModel();
+        var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
+        win.Show();
+        var combo = All<ComboBox>(win).First(c => c.ItemsSource is IEnumerable<string> s && s.Contains(KiloPermissions.NotManaged));
+        combo.SelectedItem = "deny";
+        Assert.Contains(vm.KiloPermissionOptions, o => o.Selected == "deny");
+        win.Close();
+    }
+
+    [AvaloniaFact]
+    public void GitHubCard_ExplainsTheSteps_AndTheAddButtonNeedsATokenAndATool()
+    {
+        var vm = new MainViewModel();
+        var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
+        win.Show();
+
+        var texts = All<TextBlock>(win).Select(t => t.Text ?? "").ToList();
+        Assert.Contains(texts, t => t == "Add GitHub authentication");
+        Assert.Contains(texts, t => t.StartsWith("Recommended: a fine-grained token", StringComparison.Ordinal));
+        Assert.Contains(texts, t => t.Contains("repo scope", StringComparison.Ordinal));
+        Assert.Contains(texts, t => t.StartsWith("3. Choose where", StringComparison.Ordinal));
+        Assert.Contains(texts, t => t == "Read-only GitHub access");
+        Assert.True(vm.GitHubReadOnly);                                           // on by default
+
+        Assert.False(vm.AddGitHubAuthCommand.CanExecute(null));                  // no token, no tool
+        vm.GitHubToken = "ghp_" + new string('a', 36);
+        Assert.False(vm.AddGitHubAuthCommand.CanExecute(null));                  // token but no tool
+        vm.GitHubKilo = true;
+        Assert.True(vm.AddGitHubAuthCommand.CanExecute(null));
+        Assert.True(vm.CheckGitHubTokenCommand.CanExecute(null));
+
+        var tokenBox = All<TextBox>(win).First(b => b.PasswordChar == '●');
+        Assert.Equal(vm.GitHubToken, tokenBox.Text);                              // bound, and masked on screen
+
+        var scroller = All<ScrollViewer>(win).OrderByDescending(v => v.Extent.Height).First();
+        var header = All<TextBlock>(win).First(t => t.Text == "Add GitHub authentication");
+        for (var pass = 0; pass < 3; pass++)                                      // layout settles over a few passes
+        {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            var y = header.TranslatePoint(new Point(0, 0), (Visual)scroller.Content!)?.Y ?? 0;
+            scroller.Offset = new Vector(0, Math.Max(0, y - 8));
+        }
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Directory.CreateDirectory(ShotDir);
+        var shot = Path.Combine(ShotDir, "setup-github.png");
+        win.CaptureRenderedFrame()!.Save(shot);
+        output.WriteLine("screenshot: " + shot);
+        win.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task AddingGitHubAuth_FromTheCard_WritesTheReference_ClearsTheToken_AndReportsEachTool()
+    {
+        const string token = "ghp_" + "UITESTUITESTUITESTUITESTUITESTUITEST1";
+        using var t = new TempDir();
+        using var api = new FakeGitHubApi(_ => (200, """{"login":"octo"}""", "repo"));
+        var env = new FakeUserEnvironment();
+        var vm = new MainViewModel { KiloPath = t.File("kilo.json"), OpenCodePath = t.File("opencode.json") };
+        vm.UseGitHubService(new GitHubAuthService(env, new KiloSyncService(new FakeKiloCli(true, "")),
+                                                  new OpenCodeSyncService(), new FakeClaudeCli(), new HttpClient(), api.Url));
+        vm.GitHubToken = token;
+        vm.GitHubKilo = true; vm.GitHubOpenCode = true; vm.GitHubClaude = true;
+
+        vm.AddGitHubAuthCommand.Execute(null);
+        for (var i = 0; i < 100 && (vm.GitHubBusy || vm.GitHubResult is "" or "Working…"); i++)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            await Task.Delay(50);
+        }
+
+        Assert.Equal(string.Empty, vm.GitHubToken);                               // cleared after success
+        Assert.Equal(token, env.Values["GITHUB_PERSONAL_ACCESS_TOKEN"]);
+        Assert.Contains("Kilo:", vm.GitHubResult);
+        Assert.Contains("OpenCode:", vm.GitHubResult);
+        Assert.Contains("Claude Code:", vm.GitHubResult);
+        Assert.DoesNotContain(token, vm.GitHubResult);
+        Assert.DoesNotContain(token, vm.LogText);                                 // and never in the app log
+        Assert.DoesNotContain(token, File.ReadAllText(t.File("kilo.json")));
+    }
+}

@@ -20,6 +20,8 @@ public partial class MainWindow : Window
     private Button? _copyLogButton;
     private Button? _copyCommandButton;
     private SetupWindow? _setupWindow;
+    private bool _closeConfirmed;
+    private bool _closePromptOpen;
 
     public MainWindow()
     {
@@ -30,9 +32,13 @@ public partial class MainWindow : Window
         _copyCommandButton = this.FindControl<Button>("CopyCommandButton");
         DataContext = _viewModel;
         _viewModel.ConfirmConfigSync = ConfirmConfigSyncAsync;
+        _viewModel.ConfirmAction = (title, message, okText) =>
+            Dialogs.ConfirmAsync(_setupWindow ?? (Window)this, title, message, okText);
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.RequestShutdown = () =>
         {
+            // Shutting down to install an update: don't hold it up with the unsaved-edits prompt.
+            _closeConfirmed = true;
             if (Application.Current?.ApplicationLifetime is
                 Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
                 desktop.Shutdown();
@@ -60,7 +66,9 @@ public partial class MainWindow : Window
                    "its provider, model entry, context, active model, and agent-tool selections " +
                    "(unchecked MCP servers are disabled, not deleted). Claude Code gets the " +
                    "server URL, model name, and context window in its settings \"env\" block; " +
-                   "its other settings are kept, and Restore Anthropic undoes it." +
+                   "its other settings are kept, and Restore Anthropic undoes it. Kilo gets its " +
+                   "provider, model entry, context, active model, MCP servers and tool permissions; " +
+                   "your original Kilo file is copied to a .llamalauncher.bak file first." +
                    Environment.NewLine + Environment.NewLine + paths
         };
 
@@ -225,6 +233,44 @@ public partial class MainWindow : Window
         {
             _viewModel.ReportUiError("Choosing a chat template", ex);
         }
+    }
+
+    /// <summary>
+    /// Closing with unsaved profile edits asks first (Save / Discard / Cancel) instead of
+    /// silently dropping them. The close is cancelled while the question is open and repeated
+    /// once it has been answered.
+    /// </summary>
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (!_closeConfirmed && _viewModel.HasUnsavedEdits)
+        {
+            e.Cancel = true;
+            if (!_closePromptOpen) _ = ConfirmCloseAsync();
+        }
+        base.OnClosing(e);
+    }
+
+    private async Task ConfirmCloseAsync()
+    {
+        _closePromptOpen = true;
+        try
+        {
+            var names = string.Join(Environment.NewLine, _viewModel.UnsavedProfileNames);
+            var choice = await Dialogs.AskUnsavedEditsAsync(this, names);
+            if (choice == UnsavedEditsChoice.Cancel) return;
+            if (choice == UnsavedEditsChoice.Save) _viewModel.SaveAllUnsavedEdits();
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ReportUiError("Saving changes on close", ex);
+        }
+        finally
+        {
+            _closePromptOpen = false;
+        }
+
+        _closeConfirmed = true;
+        Close();
     }
 
     protected override void OnClosed(EventArgs e)

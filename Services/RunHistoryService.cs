@@ -34,6 +34,9 @@ public sealed class RunHistoryService
     private readonly string _path;
     private Dictionary<string, ProfileRunStats> _stats = new(StringComparer.Ordinal);
 
+    /// <summary>Set when run-history.json couldn't be read: what happened and where the file was kept.</summary>
+    public string? LoadWarning { get; private set; }
+
     public RunHistoryService(string dataDirectory)
     {
         _path = Path.Combine(dataDirectory, "run-history.json");
@@ -90,11 +93,38 @@ public sealed class RunHistoryService
         {
             if (!File.Exists(_path)) return;
             var loaded = JsonSerializer.Deserialize<Dictionary<string, ProfileRunStats>>(File.ReadAllText(_path));
-            if (loaded is not null) _stats = new Dictionary<string, ProfileRunStats>(loaded, StringComparer.Ordinal);
+            if (loaded is not null)
+            {
+                _stats = new Dictionary<string, ProfileRunStats>(StringComparer.Ordinal);
+                foreach (var (key, value) in loaded)
+                    if (value is not null) _stats[key] = value;
+            }
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
+            // Start empty, but keep the unreadable bytes: the next Save() would otherwise
+            // replace the user's history with an empty file.
             _stats = new Dictionary<string, ProfileRunStats>(StringComparer.Ordinal);
+            LoadWarning = $"Run history could not be read ({ex.Message}); starting with no saved speeds. " +
+                          PreserveUnreadable();
+        }
+    }
+
+    private string PreserveUnreadable()
+    {
+        try
+        {
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            var dir = Path.GetDirectoryName(_path) ?? string.Empty;
+            var target = Path.Combine(dir, $"run-history.unreadable-{stamp}.json");
+            for (var n = 2; File.Exists(target); n++)
+                target = Path.Combine(dir, $"run-history.unreadable-{stamp}-{n}.json");
+            File.Copy(_path, target, overwrite: false);
+            return $"The old file was kept as {target}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"The old file could not be copied aside ({ex.Message}) and will be replaced on the next save.";
         }
     }
 

@@ -60,8 +60,20 @@ public sealed class ConfigService
             DataDirectory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "LlamaLauncher");
-            Directory.CreateDirectory(DataDirectory);
             ConfigPath = Path.Combine(DataDirectory, ConfigFileName);
+            try
+            {
+                Directory.CreateDirectory(DataDirectory);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                // Don't crash the main window's constructor: start with defaults and say why
+                // settings can't be saved (every later save reports its own failure in the log).
+                _seedWarning = $"Could not create the settings folder {DataDirectory} ({ex.Message}); " +
+                               "settings and profiles can't be saved this session.";
+                Debug.WriteLine(_seedWarning);
+                return;
+            }
 
             // Seed the profiles that ship next to the exe on first run.
             if (!File.Exists(ConfigPath) && File.Exists(localConfig))
@@ -99,8 +111,13 @@ public sealed class ConfigService
             return new AppConfig();
         }
 
-        if (TryRead(ConfigPath, out var cfg, out var error))
+        if (TryRead(ConfigPath, out var cfg, out var error, out var repairs))
+        {
+            if (repairs is not null)
+                LoadWarning = $"Config had entries that couldn't be used as-is and were repaired: {repairs}. " +
+                              "The next save writes the repaired version.";
             return cfg;
+        }
 
         // The file is there but unreadable. Keep a copy before anything can overwrite it,
         // then fall back to the backup from the last good save if there is one.
@@ -109,7 +126,7 @@ public sealed class ConfigService
             ? "The file could not be copied aside, so it may be replaced on the next save."
             : $"The unreadable file was kept as {preserved}.";
 
-        if (File.Exists(BackupPath) && TryRead(BackupPath, out var backup, out _))
+        if (File.Exists(BackupPath) && TryRead(BackupPath, out var backup, out _, out _))
         {
             LoadWarning = $"Config could not be read ({error}). Restored profiles from {BackupPath}. {kept}";
             Debug.WriteLine(LoadWarning);
@@ -131,10 +148,11 @@ public sealed class ConfigService
         AtomicFile.WriteAllText(ConfigPath, json, BackupPath);
     }
 
-    private static bool TryRead(string path, out AppConfig config, out string error)
+    private static bool TryRead(string path, out AppConfig config, out string error, out string? repairs)
     {
         config = null!;
         error = string.Empty;
+        repairs = null;
         try
         {
             var json = File.ReadAllText(path);
@@ -145,7 +163,7 @@ public sealed class ConfigService
                 return false;
             }
 
-            cfg.Models ??= new Dictionary<string, ModelConfig>();
+            repairs = Normalize(cfg);
             config = cfg;
             return true;
         }
@@ -156,6 +174,82 @@ public sealed class ConfigService
         }
     }
 
+    /// <summary>
+    /// The file is meant to be hand-editable, and JSON null deserializes into the app's
+    /// non-nullable properties. Replaces those nulls with defaults (and drops null profiles) so
+    /// one stray null can't crash the UI later. Returns what was repaired, or null.
+    /// </summary>
+    internal static string? Normalize(AppConfig cfg)
+    {
+        var notes = new List<string>();
+        var defaults = new AppConfig();
+
+        cfg.LlamaServerPath ??= defaults.LlamaServerPath;
+        cfg.ModelsFolder ??= defaults.ModelsFolder;
+        cfg.OpenCodePath ??= string.Empty;
+        cfg.PresetIniPath ??= string.Empty;
+        cfg.ClaudeCodeSettingsPath ??= string.Empty;
+        cfg.SkippedUpdateVersion ??= string.Empty;
+        cfg.GpuCardId ??= defaults.GpuCardId;
+        // EnabledMcpServers stays nullable on purpose: null means "never chosen, use the defaults".
+
+        if (cfg.GpuCards is null)
+            cfg.GpuCards = new List<GpuSlotConfig>();
+        else if (cfg.GpuCards.RemoveAll(c => c is null) > 0)
+            notes.Add("empty graphics card lines removed");
+        foreach (var card in cfg.GpuCards)
+            card.CardId ??= string.Empty;
+
+        if (cfg.Models is null)
+        {
+            cfg.Models = new Dictionary<string, ModelConfig>();
+            return notes.Count == 0 ? null : string.Join("; ", notes);
+        }
+
+        var fixedModels = new Dictionary<string, ModelConfig>(cfg.Models.Comparer);
+        foreach (var (key, model) in cfg.Models)
+        {
+            if (model is null)
+            {
+                notes.Add($"empty profile \"{key}\" dropped");
+                continue;
+            }
+
+            var blank = new ModelConfig();
+            model.FileName ??= string.Empty;
+            model.Alias ??= string.Empty;
+            model.Host ??= blank.Host;
+            model.GpuDevices ??= string.Empty;
+            model.SplitMode ??= string.Empty;
+            model.TensorSplit ??= string.Empty;
+            model.SpecType ??= string.Empty;
+            model.CacheTypeK ??= string.Empty;
+            model.CacheTypeV ??= string.Empty;
+            model.ChatTemplateKwargs ??= string.Empty;
+            model.ChatTemplateFile ??= string.Empty;
+            model.ExtraArgs ??= string.Empty;
+
+            if (model.FileName.Length == 0)
+            {
+                notes.Add($"profile \"{key}\" has no model file and was dropped");
+                continue;
+            }
+
+            // The dictionary key is the profile's identity; keep the name in step with it.
+            if (!string.Equals(model.ProfileName, key, StringComparison.Ordinal))
+            {
+                if (!string.IsNullOrEmpty(model.ProfileName))
+                    notes.Add($"profile \"{key}\" had a different name inside (\"{model.ProfileName}\")");
+                model.ProfileName = key;
+            }
+
+            fixedModels[key] = model;
+        }
+        cfg.Models = fixedModels;
+
+        return notes.Count == 0 ? null : string.Join("; ", notes);
+    }
+
     /// <summary>Copies the unreadable config to a timestamped name; returns that path, or null if it failed.</summary>
     private string? PreserveUnreadable()
     {
@@ -164,8 +258,11 @@ public sealed class ConfigService
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
             var dir = Path.GetDirectoryName(ConfigPath) ?? string.Empty;
             var name = Path.GetFileNameWithoutExtension(ConfigPath);
+            // Never overwrite an earlier copy: two failures in the same second get -2, -3...
             var target = Path.Combine(dir, $"{name}.unreadable-{stamp}.json");
-            File.Copy(ConfigPath, target, overwrite: true);
+            for (var n = 2; File.Exists(target); n++)
+                target = Path.Combine(dir, $"{name}.unreadable-{stamp}-{n}.json");
+            File.Copy(ConfigPath, target, overwrite: false);
             return target;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

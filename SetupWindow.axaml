@@ -70,6 +70,10 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="12"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="12"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="12"/>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- ================= Graphics cards ================= -->
@@ -334,8 +338,130 @@
                     </StackPanel>
                 </Border>
 
-                <!-- ================= Updates ================= -->
+                <!-- ================= Kilo ================= -->
                 <Border Grid.Row="6" Grid.Column="0" Grid.ColumnSpan="3" Classes="card">
+                    <StackPanel>
+                        <TextBlock Classes="h" Text="Kilo" Margin="0,0,0,6"/>
+
+                        <StackPanel Classes="field">
+                            <TextBlock Classes="lbl" Text="kilo.json (or kilo.jsonc)"/>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Use default" Command="{Binding UseDefaultKiloPathCommand}"
+                                        Margin="8,0,0,0"
+                                        ToolTip.Tip="Where Kilo itself looks: KILO_CONFIG_DIR if set, otherwise XDG_CONFIG_HOME or ~/.config/kilo."/>
+                                <Button DockPanel.Dock="Right" Content="Browse" Click="BrowseKilo_Click" Margin="8,0,0,0"/>
+                                <TextBox Classes="mono" Text="{Binding KiloPath}" Watermark="Blank: off"
+                                         ToolTip.Tip="The Kilo config file to edit. A project's .kilo/kilo.jsonc works too."/>
+                            </DockPanel>
+                            <TextBlock Classes="note" Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding KiloCliStatus}"/>
+                        </StackPanel>
+
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding SyncKilo}"/>
+                                <TextBlock Text="Set the model and context in the Kilo config when a model loads"
+                                           VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </DockPanel>
+                        </Border>
+
+                        <Border Classes="trow">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding KiloYolo, Mode=TwoWay}"
+                                              Click="KiloYolo_Click"/>
+                                <StackPanel>
+                                    <TextBlock Classes="danger" Text="Skip all permission prompts"/>
+                                    <TextBlock Classes="note" Text="Every Kilo tool runs without asking. Overrides the per-tool choices below. Written on the next load or Apply."/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <TextBlock Classes="lbl" Margin="0,8,0,4"
+                                   Text="Tool permissions (applies to every Kilo agent; read-only agents such as plan and ask stay read-only)"/>
+                        <ItemsControl ItemsSource="{Binding KiloPermissionOptions}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Classes="trow">
+                                        <DockPanel>
+                                            <ComboBox DockPanel.Dock="Right" Width="150" ItemsSource="{Binding Choices}"
+                                                      SelectedItem="{Binding Selected, Mode=TwoWay}"/>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Label}"/>
+                                                <TextBlock Classes="note" Text="{Binding Hint}"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Classes="note" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Text="A tool set to (leave as is) is never touched. A tool you already gave pattern rules in kilo.json is not overwritten. MCP servers are on the main window under Agent tools."/>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,2">
+                            <Button Content="Apply now" Command="{Binding ApplyKiloCommand}"
+                                    ToolTip.Tip="Point Kilo at the running profile (or the selected one) without restarting the server."/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- ================= GitHub authentication ================= -->
+                <Border Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="3" Classes="card">
+                    <StackPanel>
+                        <TextBlock Classes="h" Text="Add GitHub authentication" Margin="0,0,0,6"/>
+                        <TextBlock Classes="note" TextWrapping="Wrap"
+                                   Text="Lets Kilo, OpenCode and Claude Code work with your GitHub issues, pull requests and repositories through GitHub's official MCP server."/>
+
+                        <TextBlock Classes="lbl" Margin="0,10,0,4" Text="1. Create a token on GitHub"/>
+                        <TextBlock Classes="note" TextWrapping="Wrap"
+                                   Text="Recommended: a fine-grained token limited to the repositories you want the agents to see. Choose those repositories, give it an expiry date, and allow Contents, Issues and Pull requests (Read-only if the agents should only look, Read and write if they should change things). Kilo or OpenCode in YOLO mode can use whatever the token allows without asking, so give it no more than you need. A classic token with the repo scope also works, but it reaches every repository your account can."/>
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+                            <Button Content="Create a fine-grained token (recommended)" Command="{Binding OpenFineGrainedTokenPageCommand}"
+                                    ToolTip.Tip="Opens github.com/settings/personal-access-tokens/new in your browser."/>
+                            <Button Content="Create a classic token" Command="{Binding OpenClassicTokenPageCommand}"
+                                    ToolTip.Tip="Opens github.com/settings/tokens/new with the repo and read:org scopes ticked. These reach every repository your account can."/>
+                        </StackPanel>
+
+                        <TextBlock Classes="lbl" Margin="0,12,0,4" Text="2. Paste it here"/>
+                        <StackPanel Classes="field">
+                            <TextBox Classes="mono" PasswordChar="●" Text="{Binding GitHubToken, Mode=TwoWay}"
+                                     Watermark="github_pat_… or ghp_…"
+                                     ToolTip.Tip="Used once and then cleared. It is stored only in your GITHUB_PERSONAL_ACCESS_TOKEN environment variable, never in a config file."/>
+                        </StackPanel>
+
+                        <TextBlock Classes="lbl" Margin="0,8,0,4" Text="3. Choose where to use it"/>
+                        <CheckBox Content="Kilo (the Kilo config path above must be set)" IsChecked="{Binding GitHubKilo, Mode=TwoWay}"/>
+                        <CheckBox Content="OpenCode (the opencode.json path above must be set)" IsChecked="{Binding GitHubOpenCode, Mode=TwoWay}"/>
+                        <CheckBox Content="Claude Code (added for your user account with the claude command)" IsChecked="{Binding GitHubClaude, Mode=TwoWay}"/>
+
+                        <Border Classes="trow" Margin="0,8,0,0">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding GitHubReadOnly, Mode=TwoWay}"/>
+                                <StackPanel>
+                                    <TextBlock Text="Read-only GitHub access"/>
+                                    <TextBlock Classes="note" TextWrapping="Wrap"
+                                               Text="On: the agents can read issues, pull requests and code but cannot push, merge, comment or edit anything on GitHub. Off: they can also make changes, as far as the token allows. Applied to the ticked tools when you press Add / update."/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,10,0,2">
+                            <Button Classes="primary" Content="Add / update" Command="{Binding AddGitHubAuthCommand}"
+                                    ToolTip.Tip="Checks the token with GitHub, saves it in your user environment, and adds the GitHub server to each tool you ticked with the read-only setting above. With the token box empty, uses the token already stored."/>
+                            <Button Content="Check token" Command="{Binding CheckGitHubTokenCommand}"
+                                    ToolTip.Tip="Asks GitHub who the token belongs to and which scopes it has. Changes nothing."/>
+                            <Button Content="Remove from ticked tools" Command="{Binding RemoveGitHubAuthCommand}"
+                                    ToolTip.Tip="Removes the GitHub server this app added from each ticked tool. A server you customised is left alone."/>
+                            <Button Content="Delete stored token" Command="{Binding DeleteGitHubTokenCommand}"
+                                    ToolTip.Tip="Deletes the GITHUB_PERSONAL_ACCESS_TOKEN environment variable. Tools that still reference it will no longer be able to log in."/>
+                        </StackPanel>
+
+                        <TextBlock Classes="note" Margin="0,6,0,0" TextWrapping="Wrap" Text="{Binding GitHubStatus}"/>
+                        <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Text="{Binding GitHubResult}"
+                                   IsVisible="{Binding GitHubResult, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- ================= Updates ================= -->
+                <Border Grid.Row="10" Grid.Column="0" Grid.ColumnSpan="3" Classes="card">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                             <TextBlock Text="Check at startup" VerticalAlignment="Center"/>

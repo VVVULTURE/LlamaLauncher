@@ -96,7 +96,16 @@ public sealed partial class MainViewModel
 
     /// <summary>Called by the view once the window is shown.</summary>
     public Task CheckForUpdatesOnStartupAsync()
-        => CheckUpdatesOnStartup ? CheckForUpdatesAsync(manual: false) : Task.CompletedTask;
+    {
+        if (!CheckUpdatesOnStartup) return Task.CompletedTask;
+        if (UpdateService.IsDevBuild)
+        {
+            // A dev build reports 1.0.0; don't announce every release as an update to it.
+            AppendLog("Development build: skipped the automatic update check (Check for updates still works).");
+            return Task.CompletedTask;
+        }
+        return CheckForUpdatesAsync(manual: false);
+    }
 
     /// <summary>
     /// Asks GitHub for the latest release. A startup check stays quiet unless there is a

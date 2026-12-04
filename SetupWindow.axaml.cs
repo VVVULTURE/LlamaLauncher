@@ -178,4 +178,38 @@ public partial class SetupWindow : Window
             _viewModel?.ReportUiError("Choosing Claude Code settings", ex);
         }
     }
+
+    private async void BrowseKilo_Click(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (_viewModel is null) return;
+
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Select kilo.json or kilo.jsonc",
+                AllowMultiple = false,
+                FileTypeFilter = new[]
+                {
+                    new FilePickerFileType("Kilo config") { Patterns = new[] { "*.json", "*.jsonc" } },
+                    new FilePickerFileType("All files") { Patterns = new[] { "*" } }
+                }
+            });
+
+            if (files.Count > 0 && files[0].TryGetLocalPath() is { } path)
+                _viewModel.KiloPath = path;
+        }
+        catch (Exception ex)
+        {
+            _viewModel?.ReportUiError("Choosing the Kilo config", ex);
+        }
+    }
+
+    /// <summary>Asks for confirmation when Kilo YOLO-DANGEROUS is switched on; reverts it if declined.</summary>
+    private async void KiloYolo_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || sender is not ToggleButton { IsChecked: true }) return;
+        if (!await Dialogs.ConfirmYoloAsync(this, "Kilo", "the Kilo config"))
+            _viewModel.KiloYolo = false;
+    }
 }

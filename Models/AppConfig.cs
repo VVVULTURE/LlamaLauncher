@@ -60,6 +60,41 @@ public sealed class AppConfig
     /// </summary>
     public bool ClaudeCodeYoloDangerous { get; set; }
 
+    /// <summary>
+    /// Path to the Kilo config (kilo.json or kilo.jsonc) to keep in sync. Empty disables Kilo
+    /// syncing. Setup's "Use default" fills it from Kilo's own lookup (KILO_CONFIG_DIR, then
+    /// XDG_CONFIG_HOME or ~/.config).
+    /// </summary>
+    public string KiloConfigPath { get; set; } = string.Empty;
+
+    /// <summary>When true, loading a model points Kilo at it (provider, model entry, context window).</summary>
+    public bool SyncKiloOnLoad { get; set; } = true;
+
+    /// <summary>
+    /// YOLO-DANGEROUS for Kilo: writes a "permission" block that allows every tool without asking.
+    /// </summary>
+    public bool KiloYoloDangerous { get; set; }
+
+    /// <summary>
+    /// Per-tool Kilo permission actions ("allow", "ask", "deny") keyed by tool name. A tool that is
+    /// missing here is left as is in kilo.json. Ignored while <see cref="KiloYoloDangerous"/> is on.
+    /// </summary>
+    public Dictionary<string, string> KiloPermissions { get; set; } = new();
+
+    /// <summary>
+    /// Which tools the "Add GitHub authentication" card last targeted. The token itself is never
+    /// saved here: it lives only in the GITHUB_PERSONAL_ACCESS_TOKEN environment variable.
+    /// </summary>
+    public bool GitHubAuthKilo { get; set; }
+    public bool GitHubAuthOpenCode { get; set; }
+    public bool GitHubAuthClaudeCode { get; set; }
+
+    /// <summary>
+    /// When true (the default), the GitHub server is set up read-only: the agents can read issues,
+    /// pull requests and code but cannot push, merge or edit anything on GitHub.
+    /// </summary>
+    public bool GitHubReadOnly { get; set; } = true;
+
     /// <summary>When true, the app asks GitHub for a newer release each time it starts.</summary>
     public bool CheckForUpdatesOnStartup { get; set; } = true;
 
