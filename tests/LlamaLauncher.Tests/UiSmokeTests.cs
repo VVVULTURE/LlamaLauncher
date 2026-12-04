@@ -185,4 +185,98 @@ public class UiSmokeTests(ITestOutputHelper output)
         Assert.True(r.Ok, r.Message);
         Assert.True(ReviewFixTests.GitHubEntry(kilo)!["enabled"]!.GetValue<bool>());
     }
+
+    // ---- Coding agents (from AgentSelectionTests; [AvaloniaFact] tests must share this class) ----
+
+    // ---- Load ---------------------------------------------------------------------------
+
+    [AvaloniaFact]   // logging posts to the UI dispatcher
+    public async Task Load_ListsOnlyPickedAgents_AndSkipsTheOnesUnticked()
+    {
+        using var t = new TempDir();
+        var openCode = t.File("opencode.json");
+        var kilo = t.File("kilo.json");
+        var claude = t.File("settings.json");
+        IReadOnlyList<AgentSyncTarget>? offered = null;
+
+        var vm = new MainViewModel
+        {
+            UseOpenCode = true, OpenCodePath = openCode,
+            UseKilo = true, KiloPath = kilo,
+            UseClaudeCode = false, ClaudeCodePath = claude,           // has a path but is not picked
+            ChooseAgentSyncs = targets =>
+            {
+                offered = targets;
+                return Task.FromResult<IReadOnlyCollection<AgentClient>>(new[] { AgentClient.OpenCode });   // untick Kilo
+            }
+        };
+
+        await vm.SyncAgentsAfterLoadAsync(AgentSelectionTests.Profile(), isServing: () => true);
+
+        Assert.NotNull(offered);
+        Assert.Equal(new[] { AgentClient.OpenCode, AgentClient.Kilo }, offered!.Select(o => o.Client));
+        Assert.True(File.Exists(openCode));
+        Assert.Contains("test-model", File.ReadAllText(openCode));
+        Assert.False(File.Exists(kilo));
+        Assert.False(File.Exists(claude));
+        Assert.Equal("Skipped for this load", vm.KiloStatus);
+    }
+
+    [AvaloniaFact]   // logging posts to the UI dispatcher
+    public async Task Load_SkipAll_ChangesNoFile()
+    {
+        using var t = new TempDir();
+        var openCode = t.File("opencode.json");
+        var vm = new MainViewModel
+        {
+            UseOpenCode = true, OpenCodePath = openCode,
+            ChooseAgentSyncs = _ => Task.FromResult<IReadOnlyCollection<AgentClient>>(new List<AgentClient>())
+        };
+
+        await vm.SyncAgentsAfterLoadAsync(AgentSelectionTests.Profile(), isServing: () => true);
+
+        Assert.False(File.Exists(openCode));
+        Assert.Equal("Skipped for this load", vm.OpenCodeStatus);
+    }
+
+    [AvaloniaFact]   // logging posts to the UI dispatcher
+    public async Task Load_WithNoAgentPicked_AsksNothing()
+    {
+        var asked = false;
+        var vm = new MainViewModel
+        {
+            OpenCodePath = "o.json", KiloPath = "k.json", ClaudeCodePath = "s.json",
+            ChooseAgentSyncs = _ =>
+            {
+                asked = true;
+                return Task.FromResult<IReadOnlyCollection<AgentClient>>(new List<AgentClient>());
+            }
+        };
+
+        await vm.SyncAgentsAfterLoadAsync(AgentSelectionTests.Profile(), isServing: () => true);
+
+        Assert.False(asked);
+    }
+
+    // ---- Setup window -------------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void Setup_ShowsAPathBoxOnlyForPickedAgents()
+    {
+        var vm = new MainViewModel { UseClaudeCode = true };
+        var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
+        win.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        // OpenCode, Claude Code and Kilo each have one path box with this watermark.
+        var pathBoxes = win.GetVisualDescendants().OfType<TextBox>().Where(b => b.Watermark is "Blank: off").ToList();
+        Assert.Equal(3, pathBoxes.Count);
+        Assert.Single(pathBoxes, b => b.IsEffectivelyVisible);
+
+        vm.UseKilo = true;
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal(2, pathBoxes.Count(b => b.IsEffectivelyVisible));
+
+        win.Close();
+    }
 }
