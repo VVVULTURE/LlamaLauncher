@@ -62,6 +62,7 @@ public sealed partial class MainViewModel : ObservableObject
         InitializeUpdateCommands();
         InitializeClusterCommands();
         InitializeGpuCommands();
+        InitializePushCommands();
 
         _launcher.OutputReceived += line => Dispatch(() =>
         {
@@ -70,6 +71,8 @@ public sealed partial class MainViewModel : ObservableObject
         });
         _launcher.Exited += code => Dispatch(() =>
         {
+            // Only exits LlamaLauncher didn't ask for get here (Stop and a model switch clear the process first).
+            NotifyServerExited(_runningProfile, code);
             ServerStatus = $"Exited (code {code})";
             _runningProfile = null;
             AppendLog($"[server exited with code {code}]");
@@ -138,7 +141,11 @@ public sealed partial class MainViewModel : ObservableObject
     public string ModelsFolder { get => _modelsFolder; set => SetProperty(ref _modelsFolder, value); }
 
     private string _openCodePath = string.Empty;
-    public string OpenCodePath { get => _openCodePath; set => SetProperty(ref _openCodePath, value); }
+    public string OpenCodePath
+    {
+        get => _openCodePath;
+        set { if (SetProperty(ref _openCodePath, value)) RefreshPushHookStatus(); }
+    }
 
     private bool _syncOpenCode = true;
     public bool SyncOpenCode { get => _syncOpenCode; set => SetProperty(ref _syncOpenCode, value); }
@@ -168,6 +175,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 ApplyClaudeCodeCommand?.RaiseCanExecuteChanged();
                 RestoreClaudeCodeCommand?.RaiseCanExecuteChanged();
+                RefreshPushHookStatus();
             }
         }
     }
@@ -190,6 +198,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 ApplyKiloCommand?.RaiseCanExecuteChanged();
                 UpdateClientStatuses();
+                RefreshPushHookStatus();
             }
         }
     }
@@ -258,6 +267,7 @@ public sealed partial class MainViewModel : ObservableObject
                 : KiloPermissions.NotManaged;
         RefreshKiloCliStatus();
         LoadGitHubSettings();
+        LoadPushSettings();
         CheckUpdatesOnStartup = _config.CheckForUpdatesOnStartup;
         LoadClusterSettings();
 
@@ -304,6 +314,7 @@ public sealed partial class MainViewModel : ObservableObject
         PersistSettings();
         _launcher.Stop();
         Telemetry.Dispose();
+        ShutdownPush();
     }
 
     private void PersistSettings()
@@ -327,6 +338,7 @@ public sealed partial class MainViewModel : ObservableObject
             .Where(o => KiloPermissions.IsValidAction(o.Selected))
             .ToDictionary(o => o.Key, o => o.Selected, StringComparer.Ordinal);
         SaveGitHubSettings();
+        SavePushSettings();
         _config.CheckForUpdatesOnStartup = CheckUpdatesOnStartup;
         _config.EnabledMcpServers = McpServers.Where(o => o.IsEnabled).Select(o => o.Id).ToList();
         SaveClusterSettings();

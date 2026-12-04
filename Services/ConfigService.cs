@@ -204,6 +204,18 @@ public sealed class ConfigService
         cfg.UseClaudeCode ??= !string.IsNullOrWhiteSpace(cfg.ClaudeCodeSettingsPath);
         cfg.UseKilo ??= !string.IsNullOrWhiteSpace(cfg.KiloConfigPath);
         cfg.GpuCardId ??= defaults.GpuCardId;
+
+        cfg.Push ??= new PushSettings();
+        cfg.Push.UserKey ??= string.Empty;
+        cfg.Push.AppToken ??= string.Empty;
+        cfg.Push.Device ??= string.Empty;
+        cfg.Push.AgentHost ??= string.Empty;
+        cfg.Push.ListenerSecret ??= string.Empty;
+        if (cfg.Push.ListenPort is < 1024 or > 65535)
+        {
+            notes.Add($"push notification port {cfg.Push.ListenPort} is out of range, reset to {PushSettings.DefaultListenPort}");
+            cfg.Push.ListenPort = PushSettings.DefaultListenPort;
+        }
         // EnabledMcpServers stays nullable on purpose: null means "never chosen, use the defaults".
 
         if (cfg.GpuCards is null)

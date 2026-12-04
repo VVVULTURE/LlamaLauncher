@@ -109,6 +109,9 @@ public sealed class AppConfig
     /// </summary>
     public bool GitHubReadOnly { get; set; } = true;
 
+    /// <summary>Pushover account and the events sent to it (Setup's "Push notifications" card).</summary>
+    public PushSettings Push { get; set; } = new();
+
     /// <summary>When true, the app asks GitHub for a newer release each time it starts.</summary>
     public bool CheckForUpdatesOnStartup { get; set; } = true;
 
