@@ -193,6 +193,7 @@ public sealed partial class MainViewModel
         }
 
         UpdateBusy = true;
+        var exitApp = false;
         try
         {
             var asset = pending.Asset;
@@ -216,12 +217,7 @@ public sealed partial class MainViewModel
             var start = await _updates.StartUpgradeAsync(pending.Kind, file);
             AppendLog(start.Message);
             UpdateDetail = start.Message;
-
-            if (start.ExitApp)
-            {
-                RequestShutdown?.Invoke();
-                return;
-            }
+            exitApp = start.ExitApp;
         }
         catch (Exception ex)
         {
@@ -229,7 +225,33 @@ public sealed partial class MainViewModel
             UpdateDetail = $"Upgrade failed: {ex.Message}. Release notes has the manual download.";
         }
 
-        UpdateBusy = false;
+        if (!exitApp)
+        {
+            UpdateBusy = false;
+            return;
+        }
+
+        // The upgrade has started (the installer or the new copy is running). Closing is outside
+        // the try above, so a problem here is not reported as a failed upgrade. UpdateBusy stays
+        // set: this copy must not start a second upgrade.
+        const string closeToFinish = "Close LlamaLauncher to finish the upgrade.";
+        try
+        {
+            if (RequestShutdown is null)
+            {
+                AppendLog(closeToFinish);
+                UpdateDetail = closeToFinish;
+            }
+            else
+            {
+                RequestShutdown();
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"LlamaLauncher could not close itself ({ex.Message}). {closeToFinish}");
+            UpdateDetail = closeToFinish;
+        }
     }
 
     private void SkipUpdate()

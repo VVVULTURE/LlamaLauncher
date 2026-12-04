@@ -27,7 +27,11 @@ public sealed record OpenCodeFeatures(
 /// </summary>
 public sealed class OpenCodeSyncService
 {
-    public readonly record struct Result(bool Changed, string Message);
+    /// <summary>Outcome of a sync.</summary>
+    /// <param name="Changed">opencode.json is now in the requested state (written, or it already was).</param>
+    /// <param name="Message">What happened, for the log.</param>
+    /// <param name="Wrote">The file was actually rewritten; false when it was already up to date.</param>
+    public readonly record struct Result(bool Changed, string Message, bool Wrote = true);
 
     private const string ProviderId = "llama-local";
     private const string SchemaUrl = "https://opencode.ai/config.json";
@@ -58,12 +62,13 @@ public sealed class OpenCodeSyncService
                 out var rootObj, out var existed, out var hadComments, out var error))
             return new Result(false, error);
 
+        var original = rootObj.DeepClone();
         var note = ApplyModel(rootObj, alias, displayName, context, host, port, existed, switchActiveModel, vision);
         var yolo = new YoloPlan();
         if (features is not null)
             note += "; " + ApplyFeatures(rootObj, features, openCodePath, yolo);
 
-        return Save(openCodePath, rootObj, note, hadComments, yolo);
+        return Save(openCodePath, rootObj, note, hadComments, yolo, existed ? original : null);
     }
 
     /// <summary>Applies only the MCP and LSP selections, leaving model settings untouched.</summary>
@@ -73,20 +78,28 @@ public sealed class OpenCodeSyncService
             return new Result(false, "OpenCode path not set; skipped.");
 
         if (!AgentConfigFile.TryLoad(openCodePath, SchemaUrl, "opencode.json",
-                out var rootObj, out _, out var hadComments, out var error))
+                out var rootObj, out var existed, out var hadComments, out var error))
             return new Result(false, error);
 
+        var original = rootObj.DeepClone();
         var yolo = new YoloPlan();
         var note = ApplyFeatures(rootObj, features, openCodePath, yolo);
-        return Save(openCodePath, rootObj, note, hadComments, yolo);
+        return Save(openCodePath, rootObj, note, hadComments, yolo, existed ? original : null);
     }
 
     /// <summary>
     /// Writes the stash YOLO needs first (so a permission policy is never replaced without a
-    /// copy), then the file itself, then drops a stash that has been put back.
+    /// copy), then the file itself, then drops a stash that has been put back. When
+    /// <paramref name="original"/> (the file as read) equals the result, nothing is written:
+    /// a rewrite would only drop the file's comments and churn the .llamalauncher.prev backup.
     /// </summary>
-    private static Result Save(string path, JsonObject rootObj, string note, bool hadComments, YoloPlan yolo)
+    private static Result Save(string path, JsonObject rootObj, string note, bool hadComments, YoloPlan yolo,
+                               JsonNode? original)
     {
+        if (original is not null && yolo.StashToWrite is null && !yolo.DeleteStashAfterSave
+            && JsonNode.DeepEquals(original, rootObj))
+            return new Result(true, note + "; opencode.json already up to date, not rewritten.", Wrote: false);
+
         if (yolo.StashToWrite is not null && AgentConfigFile.WriteStash(path, yolo.StashToWrite) is { } stashError)
             return new Result(false,
                 $"Could not save a copy of your permission settings ({stashError}); opencode.json was not changed.");
@@ -453,34 +466,92 @@ public sealed class OpenCodeSyncService
         return $"MCP: {added} added, {enabled} enabled, {disabled} disabled";
     }
 
-    /// <summary>Finds the entry for <paramref name="def"/> by key, or by its signature in command/url.</summary>
+    /// <summary>
+    /// Finds the entry for <paramref name="def"/>: by key, or, for an entry the user added under
+    /// another key, by its signature. A remote server matches an entry whose URL (or a command
+    /// argument, for a bridge such as <c>npx mcp-remote https://...</c>) has the signature's host
+    /// and path. A local server matches an entry whose command has an argument that is the
+    /// signature itself: the whole argument, the last part of a path (<c>C:\tools\roslyn-mcp.exe</c>)
+    /// or a scoped package (<c>@modelcontextprotocol/server-memory@latest</c>). Matching whole
+    /// arguments rather than any substring keeps a server of yours whose URL or path merely
+    /// contains the word (<c>internal.roslyn-tools.example.com</c>) from being switched on or off.
+    /// </summary>
     internal static string? FindExisting(JsonObject container, McpServerDefinition def)
     {
         if (container[def.Id] is JsonObject)
             return def.Id;
 
+        var signatures = new List<string> { def.Signature };
+        signatures.AddRange(def.AlternateSignatures);
+
         foreach (var kv in container)
         {
             if (kv.Value is not JsonObject entry) continue;
 
-            if (entry["url"] is JsonValue url &&
-                url.TryGetValue<string>(out var u) &&
-                u.Contains(def.Signature, StringComparison.OrdinalIgnoreCase))
+            if (def.Transport == McpTransport.Remote &&
+                entry["url"] is JsonValue url && url.TryGetValue<string>(out var u) &&
+                signatures.Any(sig => UrlMatches(u, sig)))
                 return kv.Key;
 
             if (entry["command"] is JsonArray command)
             {
                 foreach (var part in command)
                 {
-                    if (part is JsonValue v &&
-                        v.TryGetValue<string>(out var s) &&
-                        s.Contains(def.Signature, StringComparison.OrdinalIgnoreCase))
-                        return kv.Key;
+                    if (part is not JsonValue v || !v.TryGetValue<string>(out var s)) continue;
+                    var hit = def.Transport == McpTransport.Remote
+                        ? signatures.Any(sig => UrlMatches(s, sig))
+                        : signatures.Any(sig => CommandPartMatches(s, sig));
+                    if (hit) return kv.Key;
                 }
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// True when <paramref name="text"/> is a URL on the signature's host whose path is the
+    /// signature's path or below it. A signature may leave out the scheme ("mcp.context7.com").
+    /// </summary>
+    internal static bool UrlMatches(string text, string signature)
+    {
+        if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(signature)) return false;
+        var sig = signature.Contains("://", StringComparison.Ordinal) ? signature : "https://" + signature;
+        if (!Uri.TryCreate(text.Trim(), UriKind.Absolute, out var candidate) ||
+            !Uri.TryCreate(sig, UriKind.Absolute, out var wanted))
+            return false;
+        if (!string.Equals(candidate.Host, wanted.Host, StringComparison.OrdinalIgnoreCase)) return false;
+
+        var wantedPath = wanted.AbsolutePath.TrimEnd('/');
+        if (wantedPath.Length == 0) return true;
+        var path = candidate.AbsolutePath.TrimEnd('/');
+        return path.Equals(wantedPath, StringComparison.OrdinalIgnoreCase)
+               || path.StartsWith(wantedPath + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// True when one command argument names the server: the argument itself, its last path
+    /// segment, or that segment without its extension equals <paramref name="signature"/>, after
+    /// dropping an npm-style version ("@playwright/mcp@latest" is "@playwright/mcp"). A
+    /// scoped-package signature ("@azure/mcp") is compared with the whole argument.
+    /// </summary>
+    internal static bool CommandPartMatches(string part, string signature)
+    {
+        if (string.IsNullOrWhiteSpace(part) || string.IsNullOrWhiteSpace(signature)) return false;
+        var token = part.Trim();
+        var at = token.LastIndexOf('@');
+        if (at > 0) token = token[..at]; // version suffix; a leading @ is a package scope
+
+        if (token.Equals(signature, StringComparison.OrdinalIgnoreCase)) return true;
+
+        // A scoped package or a path: compare the last segment ("server-memory", "roslyn-mcp.exe").
+        var slash = token.LastIndexOfAny(['/', '\\']);
+        var last = slash >= 0 ? token[(slash + 1)..] : token;
+        if (last.Equals(signature, StringComparison.OrdinalIgnoreCase)) return true;
+        if (token.EndsWith("/" + signature, StringComparison.OrdinalIgnoreCase)) return true;
+
+        var dot = last.LastIndexOf('.');
+        return dot > 0 && last[..dot].Equals(signature, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Creates a schema-valid entry. The flat schema is strict, so only known keys are written.</summary>

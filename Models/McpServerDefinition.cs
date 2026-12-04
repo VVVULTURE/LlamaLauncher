@@ -56,6 +56,9 @@ public sealed record McpServerDefinition
     /// </summary>
     public required string Signature { get; init; }
 
+    /// <summary>Other names the same server is commonly run by (for example its NuGet package name).</summary>
+    public IReadOnlyList<string> AlternateSignatures { get; init; } = [];
+
     /// <summary>Checked on a fresh install. Kept small: every server adds tool definitions to the prompt.</summary>
     public bool RecommendedDefault { get; init; }
 }

@@ -21,7 +21,10 @@ public static class McpCatalog
             Transport = McpTransport.Local,
             Command = ["roslyn-mcp"],
             TimeoutMs = 60000,
-            Signature = "roslyn",
+            // The tool's command, or its package name when started with dnx. Not plain "roslyn":
+            // that would also match a server of yours whose path or URL merely contains the word.
+            Signature = "roslyn-mcp",
+            AlternateSignatures = ["RoslynMcpServer"],
             RecommendedDefault = true
         },
         new McpServerDefinition

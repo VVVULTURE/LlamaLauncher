@@ -137,11 +137,15 @@ public class KiloCli
         if (Executable is null)
             return new CheckResult(false, false, "Kilo CLI not found; config was not validated by Kilo.");
 
-        var tmp = Path.Combine(Path.GetTempPath(), "llamalauncher-kilo-check-" + Guid.NewGuid().ToString("N"));
+        RemoveStaleCheckFolders();
+        var tmp = Path.Combine(Path.GetTempPath(), CheckFolderPrefix + Guid.NewGuid().ToString("N"));
         try
         {
             var cfgDir = Path.Combine(tmp, "cfg");
             var projDir = Path.Combine(tmp, "proj");
+            // The candidate config can hold API keys. On Linux and macOS the temp folder is shared
+            // by every account, so the check folder is made readable by this user only.
+            CreatePrivateDirectory(tmp);
             Directory.CreateDirectory(cfgDir);
             Directory.CreateDirectory(projDir);
             File.WriteAllText(Path.Combine(cfgDir, "kilo.json"), configJson, new UTF8Encoding(false));
@@ -161,6 +165,46 @@ public class KiloCli
             {
                 // A stray temp folder is harmless.
             }
+        }
+    }
+
+    private const string CheckFolderPrefix = "llamalauncher-kilo-check-";
+
+    /// <summary>Creates <paramref name="path"/>; on Linux and macOS with owner-only access (700).</summary>
+    private static void CreatePrivateDirectory(string path)
+    {
+        if (OperatingSystem.IsWindows())
+            Directory.CreateDirectory(path); // %TEMP% is already private to the user
+        else
+            Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    /// <summary>
+    /// Deletes check folders left behind when the app was killed (or the machine lost power)
+    /// during a check, so a copy of a config with its keys doesn't linger in the temp folder.
+    /// Only folders older than a few minutes, so a check running in another copy of the app is left alone.
+    /// </summary>
+    private static void RemoveStaleCheckFolders()
+    {
+        try
+        {
+            var cutoff = DateTime.UtcNow - TimeSpan.FromMinutes(10);
+            foreach (var dir in Directory.EnumerateDirectories(Path.GetTempPath(), CheckFolderPrefix + "*"))
+            {
+                try
+                {
+                    if (Directory.GetLastWriteTimeUtc(dir) < cutoff)
+                        Directory.Delete(dir, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Another user's folder, or in use: leave it.
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // The temp folder can't be listed; nothing to clean.
         }
     }
 

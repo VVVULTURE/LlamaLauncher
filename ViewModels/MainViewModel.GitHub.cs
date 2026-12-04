@@ -155,13 +155,25 @@ public sealed partial class MainViewModel
         finally { GitHubBusy = false; }
     }
 
+    /// <summary>
+    /// Adding stores the token (a Windows environment-variable change broadcasts a settings
+    /// message, which can stall), runs kilo config check and the claude CLI, so like Remove it
+    /// runs off the UI thread. Without this, whether those steps ran on the UI thread depended
+    /// on whether the GitHub check before them completed asynchronously.
+    /// </summary>
     private async Task AddGitHubAuthAsync()
     {
+        var token = GitHubToken;
+        var targets = GitHubTargets();
+        var kiloPath = KiloPath;
+        var openCodePath = OpenCodePath;
+        var readOnly = GitHubReadOnly;
+        var github = GitHub;
         GitHubBusy = true;
         GitHubResult = "Working…";
         try
         {
-            var report = await GitHub.AddAsync(GitHubToken, GitHubTargets(), KiloPath, OpenCodePath, GitHubReadOnly);
+            var report = await Task.Run(() => github.AddAsync(token, targets, kiloPath, openCodePath, readOnly));
             Show(report, KeepGitHubToolTicked(report.Succeeded));
             if (report.Ok) GitHubToken = string.Empty; // the secret no longer needs to sit in the text box
         }

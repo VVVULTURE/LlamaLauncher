@@ -206,7 +206,9 @@ public sealed class PresetIniService
                 Kv(sb, "presence-penalty", m.PresencePenalty.ToString(Ci));
             }
 
-            var extra = ExtraArgs.Expand(m.ExtraArgs, config.ModelsFolder, out var extraNote);
+            // Same expansion the launcher uses, including its check of a relative --mmproj path
+            // against llama-server's folder, so the preset and a launch from the app agree.
+            var extra = ExtraArgs.Expand(m.ExtraArgs, config.ModelsFolder, ServerDirectory(config), out var extraNote);
             if (extraNote is not null)
             {
                 // Same drop the launcher reports at start-up (e.g. a missing vision projector).
@@ -217,7 +219,9 @@ public sealed class PresetIniService
             {
                 // Keep the expanded args as a comment for transparency, then translate the
                 // long-form (--key value / --flag) ones into preset keys.
-                sb.Append("; extra args: ").AppendLine(OneLine(extra));
+                // The comment is masked (--api-key, --hf-token, URL passwords): it is only there to
+                // read. The key = value lines below must carry the real values for llama-server.
+                sb.Append("; extra args: ").AppendLine(OneLine(SecretMask.MaskCommandLine(extra)));
                 foreach (var (key, value) in ParseExtraArgs(extra))
                     Kv(sb, key, value);
             }
@@ -287,6 +291,19 @@ public sealed class PresetIniService
         return candidate;
     }
 
+    /// <summary>llama-server's folder (its working directory when the app launches it), or null when unknown.</summary>
+    private static string? ServerDirectory(AppConfig config)
+        => string.IsNullOrWhiteSpace(config.LlamaServerPath) ? null : Path.GetDirectoryName(config.LlamaServerPath.Trim());
+
+    /// <summary>
+    /// Options whose value is free text that may itself start with '-' (a key, a token, a name).
+    /// llama-server always takes the next argument as such an option's value, so the preset must too.
+    /// </summary>
+    private static readonly HashSet<string> FreeTextOptions = new(StringComparer.Ordinal)
+    {
+        "api-key", "hf-token", "hft", "alias", "a"
+    };
+
     /// <summary>
     /// Translates a CLI-style extra-args string into preset key/value pairs. Options are
     /// <c>--name</c>, <c>--name=value</c> or a short form such as <c>-fa</c> / <c>-mm</c>
@@ -314,7 +331,7 @@ public sealed class PresetIniService
                 continue;
             }
 
-            if (i + 1 < tokens.Count && IsValueToken(tokens[i + 1]))
+            if (i + 1 < tokens.Count && (IsValueToken(tokens[i + 1]) || FreeTextOptions.Contains(key)))
             {
                 yield return (key, tokens[i + 1]);
                 i++;
