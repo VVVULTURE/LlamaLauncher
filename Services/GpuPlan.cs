@@ -170,11 +170,13 @@ public static class GpuPlanner
         var values = new List<double>();
         foreach (var part in text.Split(new[] { ',', ' ', ';', '/' }, StringSplitOptions.RemoveEmptyEntries))
         {
-            if (!double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) || v < 0 || double.IsNaN(v))
+            // IsFinite: "Infinity" and "1e400" parse (to +Infinity) and would turn every share into NaN.
+            if (!double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) || v < 0 || !double.IsFinite(v))
                 return null;
             values.Add(v);
         }
-        return values.Count > 0 && values.Sum() > 0 ? values : null;
+        var sum = values.Sum();
+        return values.Count > 0 && sum > 0 && double.IsFinite(sum) ? values : null;
     }
 
     /// <summary>The tensor split as llama.cpp wants it ("3,1"), or null when blank or not valid.</summary>

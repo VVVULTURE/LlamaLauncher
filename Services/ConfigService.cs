@@ -56,10 +56,19 @@ public sealed class ConfigService
         }
         else
         {
-            // Installed: use a per-user data directory that is always writable.
-            DataDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "LlamaLauncher");
+            // Installed: use a per-user data directory that is always writable. ApplicationData
+            // can come back empty (no HOME on a minimal Linux session); a bare "LlamaLauncher"
+            // would then be a folder under whatever the working directory happens to be.
+            var userData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if (string.IsNullOrEmpty(userData))
+                userData = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (string.IsNullOrEmpty(userData))
+            {
+                userData = baseDir;
+                _seedWarning = "Your user settings folder could not be found, so settings are kept next to " +
+                               $"LlamaLauncher in {Path.Combine(baseDir, "LlamaLauncher")}.";
+            }
+            DataDirectory = Path.Combine(Path.GetFullPath(userData), "LlamaLauncher");
             ConfigPath = Path.Combine(DataDirectory, ConfigFileName);
             try
             {

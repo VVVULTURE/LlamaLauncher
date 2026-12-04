@@ -45,10 +45,10 @@ public sealed partial class MainViewModel : ObservableObject
         SaveCommand = new RelayCommand(_ => Save(), _ => Editor is not null);
         CancelCommand = new RelayCommand(_ => Cancel(), _ => Editor is { IsDirty: true });
         LoadCommand = new RelayCommand(_ => LoadModel(), _ => CanLoad());
-        StopCommand = new RelayCommand(_ => StopServer(), _ => !_starting && _launcher.IsRunning);
+        StopCommand = new RelayCommand(_ => StopServer(), _ => !_starting && !_stopping && _launcher.IsRunning);
         RescanCommand = new RelayCommand(_ => RescanAndSavePaths());
         DuplicateCommand = new RelayCommand(_ => DuplicateProfile(), _ => _selectedModel is not null);
-        DeleteProfileCommand = new RelayCommand(_ => DeleteProfile(), _ => _selectedModel is not null && !_starting);
+        DeleteProfileCommand = new RelayCommand(_ => DeleteProfile(), _ => _selectedModel is not null && !_starting && !_stopping);
         ClearLogCommand = new RelayCommand(_ => ClearLog());
         WriteIniCommand = new RelayCommand(_ => WriteIni(announce: true));
         ApplyOpenCodeFeaturesCommand = new RelayCommand(_ => ApplyOpenCodeFeatures(), _ => UseOpenCode);
@@ -675,7 +675,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Load saves first when the profile has unsaved or first-time settings.</summary>
     private bool CanLoad()
-        => !_starting && !_syncingAgents
+        => !_starting && !_stopping && !_syncingAgents
            && Editor is not null
            && _selectedModel is not null && _onDisk.Contains(_selectedModel.FileName);
 
@@ -734,7 +734,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             var result = _openCode.ApplyFeatures(OpenCodePath, BuildFeatures());
             AppendLog("OpenCode: " + result.Message);
-            if (result.Changed)
+            if (result.Changed && result.Wrote)
                 AppendLog("OpenCode: restart OpenCode to load the new tools.");
         }
         catch (Exception ex)
@@ -756,7 +756,7 @@ public sealed partial class MainViewModel : ObservableObject
                                       ClaudeCodeYolo);
         AppendLog("Claude Code: " + result.Message);
         ClaudeCodeStatus = result.Changed ? $"Pointed at {cfg.Alias}" : "Not synced: " + result.Message;
-        if (result.Changed)
+        if (result.Changed && result.Wrote)
             AppendLog("Claude Code: restart claude (or start a new session) to pick up the model.");
     }
 
@@ -837,13 +837,21 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _ = Task.Run(() =>
         {
-            var installed = _kiloCli.IsInstalled;
-            var version = installed ? _kiloCli.Version : null;
-            Dispatch(() => KiloCliStatus = !installed
-                ? "Kilo CLI not found: configs are written without Kilo validating them first."
-                : version is null
-                    ? "Kilo CLI found (version unknown): configs are checked by Kilo before writing."
-                    : $"Kilo CLI {version} found: configs are checked by Kilo before writing.");
+            try
+            {
+                var installed = _kiloCli.IsInstalled;
+                var version = installed ? _kiloCli.Version : null;
+                Dispatch(() => KiloCliStatus = !installed
+                    ? "Kilo CLI not found: configs are written without Kilo validating them first."
+                    : version is null
+                        ? "Kilo CLI found (version unknown): configs are checked by Kilo before writing."
+                        : $"Kilo CLI {version} found: configs are checked by Kilo before writing.");
+            }
+            catch (Exception ex)
+            {
+                // Fire-and-forget: without this the status would stay on "Checking..." for good.
+                Dispatch(() => KiloCliStatus = $"Could not check for the Kilo CLI ({ex.Message}).");
+            }
         });
     }
 
@@ -983,7 +991,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private async void LoadModel()
     {
-        if (_starting || _syncingAgents || Editor is null || _selectedModel is null) return;
+        if (_starting || _stopping || _syncingAgents || Editor is null || _selectedModel is null) return;
 
         var started = false;
         try
@@ -1077,9 +1085,36 @@ public sealed partial class MainViewModel : ObservableObject
         RaiseCommands();
     }
 
-    private void StopServer()
+    /// <summary>True while Stop is waiting for llama-server to exit.</summary>
+    private bool _stopping;
+
+    /// <summary>For commands: starts <see cref="StopServerAsync"/> (which never throws) without waiting.</summary>
+    private void StopServer() => _ = StopServerAsync();
+
+    /// <summary>
+    /// Stops the server off the UI thread: the launcher kills it and waits up to 5 s for it to
+    /// exit, which a process stuck in the GPU driver can use up, and the window must not freeze
+    /// meanwhile. Load, Stop and Delete stay disabled until it is done. Never throws.
+    /// </summary>
+    private async Task StopServerAsync()
     {
-        _launcher.Stop();
+        if (_stopping) return;
+        _stopping = true;
+        ServerStatus = "Stopping...";
+        RaiseCommands();
+        try
+        {
+            await Task.Run(() => _launcher.Stop());
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"Stopping the server failed: {ex.Message}");
+        }
+        finally
+        {
+            _stopping = false;
+        }
+
         _runningProfile = null;
         ServerStatus = "Stopped";
         AppendLog("[server stopped]");
@@ -1130,7 +1165,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (string.Equals(_runningProfile, key, StringComparison.Ordinal))
             {
                 // Otherwise the server keeps running with no tile (and no Stop button) left for it.
-                StopServer();
+                await StopServerAsync();
             }
 
             if (_config.Models.Remove(key))

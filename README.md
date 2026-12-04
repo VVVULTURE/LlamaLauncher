@@ -360,8 +360,12 @@ What gets written, all inside `env` (every other setting in the file is kept):
   existing file is changed, it is copied to `settings.json.llamalauncher.bak`.
 - **YOLO-DANGEROUS** (Claude Code row, off by default, asks for confirmation) sets
   `permissions.defaultMode` to `bypassPermissions` and `skipDangerousModePermissionPrompt`,
-  so every tool runs without asking. Unchecking removes them, but only while the mode is
-  still `bypassPermissions`; a mode you chose yourself is left alone.
+  so every tool runs without asking. Unchecking puts back the mode that was there before
+  (or removes both keys), but only while the mode is still `bypassPermissions`; a mode you
+  chose yourself is left alone, and so is a `bypassPermissions` mode that was already in
+  the file before LlamaLauncher first changed it.
+- A load that would leave `settings.json` (or `opencode.json`) exactly as it is doesn't
+  rewrite it, so its comments and the `.llamalauncher.prev` backup are kept.
 - Don't give a profile an alias that starts with `claude-`. Claude Code ignores the
   context override for those ids, and the log warns about it.
 - MCP servers and LSP from the OpenCode panel are not copied to Claude Code. Add MCP

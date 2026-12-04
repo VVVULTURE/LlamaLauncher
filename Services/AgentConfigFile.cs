@@ -110,7 +110,9 @@ internal static class AgentConfigFile
             }
 
             AtomicFile.WriteAllText(path, rootObj.ToJsonString(WriteOptions) + Environment.NewLine,
-                                    backupPath: path + PreviousSuffix);
+                                    path + PreviousSuffix, out var previousError);
+            if (previousError is not null)
+                note += $"; the previous version could not be kept as {path + PreviousSuffix} ({previousError})";
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException

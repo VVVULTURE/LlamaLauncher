@@ -253,6 +253,8 @@ public sealed class LlamaServerLauncher
         var modelPath = Path.Combine(modelsFolder, cfg.FileName);
         if (!File.Exists(modelPath))
             throw new FileNotFoundException($"Model file not found: {modelPath}. The running server was left as is.");
+        if (NotExecutableReason(serverExePath) is { } notExecutable)
+            throw new InvalidOperationException(notExecutable + " The running server was left as is.");
 
         var caps = ServerCapabilities.Detect(serverExePath, out var capsWarning);
         var serverDirectory = Path.GetDirectoryName(serverExePath) ?? Environment.CurrentDirectory;
@@ -282,7 +284,19 @@ public sealed class LlamaServerLauncher
             if (ReferenceEquals(process, _process)) Exited?.Invoke(TryGetExitCode(process));
         };
 
-        process.Start();
+        try
+        {
+            process.Start();
+        }
+        catch (Exception ex)
+        {
+            // The old server had to be stopped first (its port and GPU memory are needed), so
+            // say plainly that nothing is running now, and don't leak the Process object.
+            process.Dispose();
+            throw new InvalidOperationException(
+                $"llama-server could not be started ({ex.Message}). The previously running server was " +
+                "already stopped, so no server is running now.", ex);
+        }
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
         _process = process;
@@ -294,6 +308,28 @@ public sealed class LlamaServerLauncher
         if (caps.LoadModeNote(cfg.NoMmap, cfg.Mlock) is { } loadNote) OutputReceived?.Invoke("NOTE: " + loadNote);
         ExtraArgs.Expand(cfg.ExtraArgs, modelsFolder, serverDirectory, out var note);
         if (note is not null) OutputReceived?.Invoke("NOTE: " + note);
+    }
+
+    /// <summary>
+    /// On Linux and macOS, why <paramref name="path"/> can't be run (no execute permission),
+    /// or null. Checked before the running server is stopped, so a build that lost its
+    /// execute bit (an unzip or copy that dropped it) doesn't leave the user with no server.
+    /// Windows has no execute bit; anything unexpected is left for Process.Start to report.
+    /// </summary>
+    internal static string? NotExecutableReason(string path)
+    {
+        if (OperatingSystem.IsWindows()) return null;
+        try
+        {
+            const UnixFileMode anyExecute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+            return (File.GetUnixFileMode(path) & anyExecute) == 0
+                ? $"llama-server at {path} is not marked as executable. Run: chmod +x \"{path}\"."
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            return null;
+        }
     }
 
     public void Stop()

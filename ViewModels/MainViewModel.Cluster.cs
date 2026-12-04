@@ -41,7 +41,7 @@ public sealed partial class MainViewModel
         {
             if (IsSelectedRunning) StopServer();
             else LoadModel();
-        }, _ => !_starting && (IsSelectedRunning || CanLoad()));
+        }, _ => !_starting && !_stopping && (IsSelectedRunning || CanLoad()));
 
         SaveAndLoadCommand = new RelayCommand(_ =>
         {

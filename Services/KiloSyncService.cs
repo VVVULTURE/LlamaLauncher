@@ -840,12 +840,14 @@ public sealed class KiloSyncService
             }
 
             AtomicFile.WriteAllText(path, json + Environment.NewLine,
-                                    existed ? path + PrevSuffix : null);
+                                    existed ? path + PrevSuffix : null, out var previousError);
             if (plan?.DeleteStashAfterSave == true)
                 AgentConfigFile.DeleteStash(path);
 
             var extras = new List<string> { validation };
             if (backupNote is not null) extras.Add(backupNote);
+            if (previousError is not null)
+                extras.Add($"the previous version could not be kept as {path + PrevSuffix} ({SecretMask.Mask(previousError)})");
             if (lenient) extras.Add("comments/trailing commas in the file were not kept (original is in the backup)");
             return new Result(true, true, $"{note} ({string.Join("; ", extras)}).");
         }

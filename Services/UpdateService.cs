@@ -63,6 +63,7 @@ public sealed class UpdateService
 
     private const string ConfigFileName = "llama-models.json";
     private const string OldExeSuffix = ".old";
+    private const string NewExeSuffix = ".new";
 
     private static readonly HttpClient Http = CreateClient();
 
@@ -429,22 +430,49 @@ public sealed class UpdateService
     /// <summary>
     /// Portable exe: Windows lets a running exe be renamed, so the current one becomes
     /// LlamaLauncher.exe.old, the new one takes its name, and the new one is started.
-    /// The .old file is deleted on the next launch (<see cref="CleanupAfterUpgrade"/>).
+    /// The new exe is first copied next to the current one as LlamaLauncher.exe.new, so the
+    /// only steps taken while the app has no exe under its own name are two renames in one
+    /// folder, which don't fail for lack of space the way a copy can. The .old file is deleted
+    /// on the next launch (<see cref="CleanupAfterUpgrade"/>).
     /// </summary>
     private static UpgradeStart SwapPortableExe(string newExe)
     {
         var current = Environment.ProcessPath ?? throw new InvalidOperationException("Can't find the running exe.");
         var old = current + OldExeSuffix;
+        var staged = current + NewExeSuffix;
 
+        // 1) Copy the new exe beside the current one. A failure here changes nothing.
+        try
+        {
+            File.Copy(newExe, staged, overwrite: true);
+        }
+        catch
+        {
+            TryDelete(staged);
+            throw;
+        }
+
+        // 2) Swap by renaming. A leftover .old from an earlier upgrade is replaced.
         if (File.Exists(old)) File.Delete(old);
         File.Move(current, old);
         try
         {
-            File.Copy(newExe, current, overwrite: false);
+            File.Move(staged, current);
         }
-        catch
+        catch (Exception ex)
         {
-            File.Move(old, current); // put the working exe back
+            try
+            {
+                File.Move(old, current); // put the working exe back
+            }
+            catch (Exception rollback)
+            {
+                throw new IOException(
+                    $"The new version could not be put in place ({ex.Message}), and the current one could not be " +
+                    $"renamed back ({rollback.Message}). Your working copy is {old}: rename it to " +
+                    $"{Path.GetFileName(current)} to start LlamaLauncher again.", ex);
+            }
+            TryDelete(staged);
             throw;
         }
 
@@ -500,6 +528,9 @@ public sealed class UpdateService
             "#!/bin/sh\n" +
             $"while kill -0 {pid} 2>/dev/null; do sleep 0.5; done\n" +
             $"OLD={Quote(appDir)}\nNEW={Quote(newDir)}\nSTAGE={Quote(staging)}\n" +
+            // A .previous left by an interrupted upgrade would make mv put the app folder
+            // INSIDE it, and a failed swap would then restore that stale copy instead.
+            "rm -rf \"$OLD.previous\"\n" +
             "mv \"$OLD\" \"$OLD.previous\" || exit 1\n" +
             "if mv \"$NEW\" \"$OLD\"; then\n" +
             "  rm -rf \"$OLD.previous\" \"$STAGE\"\n" +
@@ -575,6 +606,8 @@ public sealed class UpdateService
             var current = Environment.ProcessPath;
             if (current is not null && File.Exists(current + OldExeSuffix))
                 File.Delete(current + OldExeSuffix);
+            if (current is not null && File.Exists(current + NewExeSuffix))
+                File.Delete(current + NewExeSuffix); // an upgrade that stopped before the swap
 
             var dir = Path.Combine(Path.GetTempPath(), "LlamaLauncher-update");
             if (Directory.Exists(dir))

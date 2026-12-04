@@ -17,7 +17,11 @@ namespace LlamaLauncher.Services;
 /// </summary>
 public sealed class ClaudeCodeSyncService
 {
-    public readonly record struct Result(bool Changed, string Message);
+    /// <summary>Outcome of a sync or restore.</summary>
+    /// <param name="Changed">The file is now in the requested state (written, or it already was).</param>
+    /// <param name="Message">What happened, for the log.</param>
+    /// <param name="Wrote">The file was actually rewritten; false when it was already up to date.</param>
+    public readonly record struct Result(bool Changed, string Message, bool Wrote = true);
 
     private const string SchemaUrl = "https://json.schemastore.org/claude-code-settings.json";
     private const string Label = "Claude Code settings";
@@ -73,6 +77,7 @@ public sealed class ClaudeCodeSyncService
                 out var rootObj, out var existed, out var hadComments, out var error))
             return new Result(false, error);
 
+        var original = rootObj.DeepClone();
         if (rootObj["env"] is not JsonObject env)
         {
             env = new JsonObject();
@@ -106,15 +111,25 @@ public sealed class ClaudeCodeSyncService
         var plan = new YoloPlan();
         var yoloNote = ApplyYolo(rootObj, yoloDangerous, settingsPath, plan);
 
+        var aliasWarning = alias.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)
+            ? ". WARNING: Claude Code ignores the context override for aliases starting " +
+              "with \"claude-\"; rename the profile alias"
+            : string.Empty;
+
+        // Nothing to change: don't rewrite the file (that would drop its comments and churn
+        // the .llamalauncher.prev backup on every load).
+        if (existed && plan.StashToWrite is null && !plan.DeleteStashAfterSave && JsonNode.DeepEquals(original, rootObj))
+            return new Result(true,
+                $"Claude Code settings already point at \"{alias}\" at http://{clientHost}:{port}, " +
+                $"context {context}, max output {output}; {yoloNote}; file not rewritten{aliasWarning}.",
+                Wrote: false);
+
         if (!Save(settingsPath, rootObj, plan, out var backupNote, out error))
             return new Result(false, error);
 
         var verb = existed ? "Updated" : "Created";
         var note = $"{verb} Claude Code settings: model \"{alias}\" at http://{clientHost}:{port}, " +
-                   $"context {context}, max output {output}; {yoloNote}";
-        if (alias.StartsWith("claude-", StringComparison.OrdinalIgnoreCase))
-            note += ". WARNING: Claude Code ignores the context override for aliases starting " +
-                    "with \"claude-\"; rename the profile alias";
+                   $"context {context}, max output {output}; {yoloNote}{aliasWarning}";
         return new Result(true, note + backupNote + AgentConfigFile.CommentsNote(settingsPath, hadComments) + ".");
     }
 
@@ -174,14 +189,13 @@ public sealed class ClaudeCodeSyncService
     /// skips the startup confirmation, first stashing the values it replaces beside the file.
     /// Off: when the mode is still bypassPermissions, puts the stashed values back (or removes
     /// both keys when there is no stash), so a mode you chose yourself (acceptEdits, plan...)
-    /// survives a YOLO on/off round trip.
+    /// survives a YOLO on/off round trip. A bypassPermissions mode that was already in the
+    /// file before LlamaLauncher first edited it is yours, not LlamaLauncher's, and is left on.
     /// </summary>
     private static string ApplyYolo(JsonObject rootObj, bool enable, string path, YoloPlan plan)
     {
         var perms = rootObj["permissions"] as JsonObject;
-        var isBypass = perms?["defaultMode"] is JsonValue mode &&
-                       mode.TryGetValue<string>(out var m) &&
-                       string.Equals(m, BypassMode, StringComparison.Ordinal);
+        var isBypass = IsBypass(rootObj);
 
         if (enable)
         {
@@ -206,8 +220,15 @@ public sealed class ClaudeCodeSyncService
         if (!isBypass)
             return "YOLO-DANGEROUS off";
 
-        plan.DeleteStashAfterSave = true;
+        // The stash is written every time LlamaLauncher switches YOLO on, so it is the proof
+        // that the bypass mode is LlamaLauncher's. Without one, the mode is either yours (it
+        // was in the file before LlamaLauncher edited it) or from a version older than the stash.
         AgentConfigFile.TryReadStash(path, out var saved);
+        if (saved is null && WasInOriginalFile(path))
+            return "YOLO-DANGEROUS off; your own bypassPermissions mode (in this file before LlamaLauncher " +
+                   "edited it) was left on";
+
+        plan.DeleteStashAfterSave = true;
 
         if (saved?["defaultMode"] is JsonNode restoredMode)
             perms!["defaultMode"] = restoredMode.DeepClone();
@@ -224,6 +245,30 @@ public sealed class ClaudeCodeSyncService
         return saved is not null && saved.Count > 0
             ? "YOLO-DANGEROUS off (your previous permission mode restored)"
             : "YOLO-DANGEROUS off (bypassPermissions removed)";
+    }
+
+    private static bool IsBypass(JsonObject rootObj)
+        => rootObj["permissions"] is JsonObject perms &&
+           perms["defaultMode"] is JsonValue mode &&
+           mode.TryGetValue<string>(out var m) &&
+           string.Equals(m, BypassMode, StringComparison.Ordinal);
+
+    /// <summary>
+    /// True when the file as it was before LlamaLauncher first changed it already had
+    /// bypassPermissions. That is the pristine .llamalauncher.bak copy; when there is none and
+    /// LlamaLauncher has never written the file (no .llamalauncher.prev either), the file on
+    /// disk is still the original. When neither tells (a file LlamaLauncher created), false.
+    /// </summary>
+    private static bool WasInOriginalFile(string path)
+    {
+        var pristine = path + AgentConfigFile.PristineSuffix;
+        string? source = File.Exists(pristine) ? pristine
+            : File.Exists(path) && !File.Exists(path + AgentConfigFile.PreviousSuffix) ? path
+            : null;
+        if (source is null) return false;
+
+        return AgentConfigFile.TryLoad(source, SchemaUrl, Label, out var original, out _, out _, out _)
+               && IsBypass(original);
     }
 
     // ---- File I/O ----------------------------------------------------------

@@ -22,7 +22,16 @@ public static class AtomicFile
     /// backup never blocks the write).
     /// </summary>
     public static void WriteAllText(string path, string contents, string? backupPath = null)
+        => WriteAllText(path, contents, backupPath, out _);
+
+    /// <summary>
+    /// <see cref="WriteAllText(string, string, string?)"/>, reporting why the backup could not be
+    /// made in <paramref name="backupError"/> (null when it was made, or none was asked for), so
+    /// the caller can say so instead of implying a backup exists.
+    /// </summary>
+    public static void WriteAllText(string path, string contents, string? backupPath, out string? backupError)
     {
+        backupError = null;
         var fullPath = Path.GetFullPath(path);
         var dir = Path.GetDirectoryName(fullPath);
         if (!string.IsNullOrEmpty(dir))
@@ -34,6 +43,7 @@ public static class AtomicFile
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // The backup is a convenience; the real write below still happens.
+                backupError = ex.Message;
             }
         }
 
