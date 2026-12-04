@@ -49,8 +49,18 @@ public sealed record ServerCapabilities(bool HasLoadMode, bool HasMmapPlusMlock)
     public static ServerCapabilities Detect(string? serverExePath, out string? warning)
     {
         warning = null;
-        if (string.IsNullOrWhiteSpace(serverExePath) || !File.Exists(serverExePath))
+        if (string.IsNullOrWhiteSpace(serverExePath))
+        {
+            warning = "The llama-server path is not set, so its version can't be checked. Assuming an older " +
+                      "build (--no-mmap/--mlock flag forms).";
             return Legacy;
+        }
+        if (!File.Exists(serverExePath))
+        {
+            warning = $"llama-server was not found at {serverExePath}, so its version can't be checked. " +
+                      "Assuming an older build (--no-mmap/--mlock flag forms).";
+            return Legacy;
+        }
 
         // Failures are cached too: the probe can take up to 15 s. Replacing the exe changes
         // the key and re-probes. Prewarm() runs it off the UI thread as soon as the path is
@@ -91,7 +101,19 @@ public sealed record ServerCapabilities(bool HasLoadMode, bool HasMmapPlusMlock)
     }
 
     private static string KeyFor(string serverExePath)
-        => serverExePath + "|" + File.GetLastWriteTimeUtc(serverExePath).Ticks;
+    {
+        long ticks;
+        try
+        {
+            ticks = File.GetLastWriteTimeUtc(serverExePath).Ticks;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                                       or NotSupportedException)
+        {
+            ticks = 0; // the probe itself reports what is wrong with the file
+        }
+        return serverExePath + "|" + ticks;
+    }
 
     private static Lazy<(ServerCapabilities Caps, string? Warning)> Entry(string serverExePath)
         => Cache.GetOrAdd(KeyFor(serverExePath),
@@ -156,4 +178,15 @@ public sealed record ServerCapabilities(bool HasLoadMode, bool HasMmapPlusMlock)
             return noMmap ? "mlock" : "mmap+mlock";
         return "mlock";                         // older --load-mode builds: mlock is mmap + lock
     }
+
+    /// <summary>
+    /// Explains a "No mmap" + "Mlock" combination this build can't express, or null. Builds that
+    /// have --load-mode but not "mmap+mlock" only offer "none" (no mmap, no lock) and "mlock"
+    /// (mmap + lock); <see cref="LoadModeFor"/> picks "mlock", so the model stays memory-mapped.
+    /// </summary>
+    public string? LoadModeNote(bool noMmap, bool mlock)
+        => HasLoadMode && !HasMmapPlusMlock && noMmap && mlock
+            ? "this llama-server build can't combine \"No mmap\" with \"Mlock\"; using --load-mode mlock " +
+              "(memory-mapped and locked). Update llama-server to load without mmap and lock."
+            : null;
 }

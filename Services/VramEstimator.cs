@@ -117,16 +117,29 @@ public static class VramEstimator
             : -1;
     }
 
-    /// <summary>Bytes per cached element for a llama.cpp KV cache type.</summary>
+    /// <summary>
+    /// Bytes per cached element for a llama.cpp KV cache type (ggml block size / elements per
+    /// block). Covers the types mainline llama.cpp accepts for --cache-type-k/v plus the other
+    /// ggml block types forks expose. An unknown name (a fork's own type) is counted as f16, a
+    /// deliberate over-estimate: better a "Tight" bar than an out-of-memory load.
+    /// </summary>
     public static double BytesPerElement(string? cacheType) => (cacheType ?? string.Empty).Trim().ToLowerInvariant() switch
     {
         "f32" => 4,
         "f16" or "bf16" or "" => 2,
         "q8_0" => 34 / 32d,
+        "q8_1" => 36 / 32d,
         "q5_1" => 24 / 32d,
         "q5_0" => 22 / 32d,
         "q4_1" => 20 / 32d,
         "q4_0" or "iq4_nl" => 18 / 32d,
+        "q8_k" => 292 / 256d,
+        "q6_k" => 210 / 256d,
+        "q5_k" => 176 / 256d,
+        "q4_k" => 144 / 256d,
+        "q3_k" => 110 / 256d,
+        "q2_k" => 84 / 256d,
+        "iq4_xs" => 136 / 256d,
         _ => 2
     };
 }

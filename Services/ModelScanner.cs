@@ -10,8 +10,17 @@ public sealed class ModelScanner
         if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
             return Array.Empty<string>();
 
+        // Case-insensitive on every OS: on Linux/macOS a "Model.GGUF" would otherwise be missed.
+        var options = new EnumerationOptions
+        {
+            MatchCasing = MatchCasing.CaseInsensitive,
+            RecurseSubdirectories = false,
+            IgnoreInaccessible = true,
+            AttributesToSkip = 0 // same as the SearchOption overload: hidden files are listed too
+        };
+
         return Directory
-            .EnumerateFiles(folder, "*.gguf", SearchOption.TopDirectoryOnly)
+            .EnumerateFiles(folder, "*.gguf", options)
             .Select(Path.GetFileName)
             .Where(name => !string.IsNullOrEmpty(name))
             .Select(name => name!)

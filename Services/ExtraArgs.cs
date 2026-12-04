@@ -10,7 +10,8 @@ namespace LlamaLauncher.Services;
 /// <list type="bullet">
 /// <item><c>{models}</c> is replaced with the models folder, so shared profiles can point at
 /// files such as a vision projector without a machine-specific path:
-/// <c>--mmproj "{models}/mmproj-Qwen3.8-27B-BF16.gguf"</c>.</item>
+/// <c>--mmproj "{models}/mmproj-Qwen3.8-27B-BF16.gguf"</c>. An unquoted use is quoted
+/// automatically when the folder contains spaces, so the path stays one argument.</item>
 /// <item>If <c>--mmproj</c> names a file that isn't there, it is dropped (with
 /// <c>--no-mmproj-offload</c>), so the model still starts, just without image input.</item>
 /// </list>
@@ -38,7 +39,9 @@ public static partial class ExtraArgs
         if (string.IsNullOrWhiteSpace(extra)) return string.Empty;
 
         var folder = (modelsFolder ?? string.Empty).TrimEnd('\\', '/');
-        var result = extra.Trim().Replace(ModelsToken, folder, StringComparison.OrdinalIgnoreCase);
+        var trimmed = extra.Trim();
+        var usesToken = trimmed.Contains(ModelsToken, StringComparison.OrdinalIgnoreCase);
+        var result = ReplaceModelsToken(trimmed, folder);
 
         var match = MmprojArg().Match(result);
         if (match.Success)
@@ -50,12 +53,60 @@ public static partial class ExtraArgs
                 result = result.Remove(match.Index, match.Length);
                 result = NoMmprojOffload().Replace(result, string.Empty);
                 result = ExtraSpaces().Replace(result, " ").Trim();
-                note = $"Vision file not found ({path}); starting without image input. " +
-                       "Download the mmproj file into the models folder to enable it.";
+                note = usesToken && folder.Length == 0
+                    ? "The models folder is not set, so {models} in the extra arguments can't be resolved; " +
+                      "starting without image input."
+                    : $"Vision file not found ({path}); starting without image input. " +
+                      "Download the mmproj file into the models folder to enable it.";
             }
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Replaces {models} with <paramref name="folder"/>. Where the token sits in an argument
+    /// that isn't quoted and the folder has a space or tab, the value is quoted
+    /// (<c>--mmproj {models}/a.gguf</c> becomes <c>--mmproj "C:\My Models/a.gguf"</c>, and
+    /// <c>--mmproj={models}/a.gguf</c> becomes <c>--mmproj="C:\My Models/a.gguf"</c>), so the
+    /// path stays one argument.
+    /// </summary>
+    private static string ReplaceModelsToken(string text, string folder)
+    {
+        if (text.IndexOf(ModelsToken, StringComparison.OrdinalIgnoreCase) < 0) return text;
+        if (folder.IndexOfAny(new[] { ' ', '\t' }) < 0)
+            return text.Replace(ModelsToken, folder, StringComparison.OrdinalIgnoreCase);
+
+        var sb = new StringBuilder(text.Length + folder.Length + 8);
+        var i = 0;
+        while (i < text.Length)
+        {
+            if (char.IsWhiteSpace(text[i])) { sb.Append(text[i++]); continue; }
+
+            // One argument: up to the next whitespace outside quotes.
+            var start = i;
+            var inQuotes = false;
+            while (i < text.Length && (inQuotes || !char.IsWhiteSpace(text[i])))
+            {
+                if (text[i] == '"') inQuotes = !inQuotes;
+                i++;
+            }
+            var arg = text[start..i];
+
+            if (arg.IndexOf(ModelsToken, StringComparison.OrdinalIgnoreCase) < 0 || arg.Contains('"'))
+            {
+                sb.Append(arg.Replace(ModelsToken, folder, StringComparison.OrdinalIgnoreCase));
+                continue;
+            }
+
+            var expanded = arg.Replace(ModelsToken, folder, StringComparison.OrdinalIgnoreCase);
+            var eq = expanded.StartsWith('-') ? expanded.IndexOf('=') : -1;
+            if (eq > 0)
+                sb.Append(expanded, 0, eq + 1).Append('"').Append(expanded, eq + 1, expanded.Length - eq - 1).Append('"');
+            else
+                sb.Append('"').Append(expanded).Append('"');
+        }
+        return sb.ToString();
     }
 
     /// <summary>Expands without reporting what was dropped.</summary>
@@ -82,8 +133,13 @@ public static partial class ExtraArgs
     }
 
     /// <summary>
-    /// Splits an extra-args string into arguments: whitespace separates them, and double
-    /// quotes group (and are removed from) a value that contains spaces.
+    /// Splits an extra-args string into arguments exactly as llama-server will receive them
+    /// from <see cref="System.Diagnostics.ProcessStartInfo.Arguments"/> (the Win32
+    /// CommandLineToArgvW rules .NET applies on every platform): whitespace separates
+    /// arguments, double quotes group (and are removed), <c>\"</c> is a literal quote,
+    /// backslashes are literal unless they precede a quote, and <c>""</c> inside quotes is a
+    /// literal quote. So <c>"{\"reasoning_effort\":\"high\"}"</c> is the JSON
+    /// <c>{"reasoning_effort":"high"}</c>, as llama-server sees it.
     /// </summary>
     public static List<string> Tokenize(string? s)
     {
@@ -92,24 +148,64 @@ public static partial class ExtraArgs
 
         var sb = new StringBuilder();
         var inQuotes = false;
+        var hasToken = false; // "" is an (empty) argument of its own
+        var i = 0;
 
-        foreach (var ch in s)
+        while (i < s.Length)
         {
+            var ch = s[i];
+            if (ch == '\\')
+            {
+                var start = i;
+                while (i < s.Length && s[i] == '\\') i++;
+                var count = i - start;
+                if (i < s.Length && s[i] == '"')
+                {
+                    sb.Append('\\', count / 2);
+                    if (count % 2 == 1)
+                    {
+                        sb.Append('"'); // escaped quote
+                        i++;
+                    }
+                    // even: the quote is handled as a delimiter on the next pass
+                }
+                else
+                {
+                    sb.Append('\\', count);
+                }
+                hasToken = true;
+                continue;
+            }
+
             if (ch == '"')
             {
-                inQuotes = !inQuotes;
+                if (inQuotes && i + 1 < s.Length && s[i + 1] == '"')
+                {
+                    sb.Append('"'); // "" inside quotes
+                    i += 2;
+                }
+                else
+                {
+                    inQuotes = !inQuotes;
+                    i++;
+                }
+                hasToken = true;
+                continue;
             }
-            else if (char.IsWhiteSpace(ch) && !inQuotes)
+
+            if (char.IsWhiteSpace(ch) && !inQuotes)
             {
-                if (sb.Length > 0) { list.Add(sb.ToString()); sb.Clear(); }
+                if (hasToken) { list.Add(sb.ToString()); sb.Clear(); hasToken = false; }
+                i++;
+                continue;
             }
-            else
-            {
-                sb.Append(ch);
-            }
+
+            sb.Append(ch);
+            hasToken = true;
+            i++;
         }
 
-        if (sb.Length > 0) list.Add(sb.ToString());
+        if (hasToken) list.Add(sb.ToString());
         return list;
     }
 }
