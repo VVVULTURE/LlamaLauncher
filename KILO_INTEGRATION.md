@@ -169,6 +169,7 @@ The test project additionally uses xUnit 2.9.2 and Avalonia.Headless.XUnit 11.2.
   server was installed), so nothing is written for it.
 - Only Windows was exercised. The non-Windows lookup of the `kilo` executable is untested.
 - Project-level Kilo config can override the global file LlamaLauncher edits.
+- Kilo treats a `kilo.json` in the folder it starts in, or any folder above it, as a project config, even when it is also the `KILO_CONFIG_DIR` file, and skips MCP servers whose headers use `{env:...}` there. LlamaLauncher can't know where you start Kilo, so the GitHub step only names the folder to avoid.
 
 ## Troubleshooting
 
@@ -180,6 +181,8 @@ The test project additionally uses xUnit 2.9.2 and Avalonia.Headless.XUnit 11.2.
 | Kilo ignores the new model / llama-server gets no request | Restart Kilo. Look for a *"WARNING: Kilo loads … after this file"* line in the log: a later file (often `kilo.jsonc`) sets `model`; use *Use default*. Check a project `.kilo/kilo.jsonc` and any agent named in *"except ones you set to another model"*. |
 | A request shows prompt processing, then nothing | Older configs: Kilo's 5-minute first-byte timeout; load the model again so `timeout: false` is written. A thinking model can also spend its whole `limit.output` thinking; Kilo then warns that the response may be incomplete. |
 | MCP servers listed as *failed* | The sync log names ticked servers whose command is missing on this PC (`roslyn-mcp`, `dnx` needs the .NET 10 SDK, `npx` needs Node.js) and a missing `GITHUB_PERSONAL_ACCESS_TOKEN`. A terminal opened before a tool or variable was added does not see it: open a new one. First runs of `npx` servers download packages and can exceed the timeout once. |
+| *Config Warning: Skipped MCP "github": variable references are not allowed in project MCP headers* | Kilo was started in the folder that holds this config (or a folder inside it), so it also read the file as a project config, where `{env:...}` in headers is not allowed. Move the config to a folder of its own (point `KILO_CONFIG_DIR` and Setup at it) and start Kilo in your project folder. Kilo's own loader in 7.8.40 does this; `kilo config check`, run in the folder you start Kilo in, shows the warning. |
+| `npx` servers *failed* with "MCP error -32000: Connection closed" although `npx` works in a terminal | A Windows PATH entry has a stray double quote (for example `C:\Program Files\dotnet"`). `cmd.exe` merges every entry up to the next quote into one, so it can't find `node` or `npx`. The sync log names the entry; remove the quote, then restart the terminal and Kilo. |
 | Setup path not what Kilo reads | You set `KILO_CONFIG_DIR`; use *Use default* so both agree. |
 | Restore a previous state | Copy `<config>.llamalauncher.bak` (original) or `.prev` (before last write) back. |
 

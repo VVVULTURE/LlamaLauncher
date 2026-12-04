@@ -5,9 +5,10 @@ using System.Text.RegularExpressions;
 namespace LlamaLauncher.Services;
 
 /// <summary>
-/// Thin wrapper around the installed Claude Code CLI, used only to manage one user-scope MCP server
-/// through its own <c>claude mcp</c> commands. Claude Code keeps MCP servers in an internal file
-/// (<c>.claude.json</c>) that is not a documented format, so the app never edits it directly.
+/// Thin wrapper around the installed Claude Code CLI, used to manage user-scope MCP servers (the
+/// GitHub server and the Agent tools servers) through its own <c>claude mcp</c> commands. Claude Code
+/// keeps MCP servers in an internal file (<c>.claude.json</c>) that is not a documented format, so the
+/// app only reads it and never edits it directly.
 /// </summary>
 public partial class ClaudeCli
 {
@@ -148,6 +149,44 @@ public partial class ClaudeCli
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// The user-scope MCP servers stored in <see cref="UserConfigFile"/> (top-level <c>mcpServers</c>),
+    /// read only. Null when the file can't be read; an empty object when it has no servers.
+    /// </summary>
+    public virtual System.Text.Json.Nodes.JsonObject? ReadUserServers()
+    {
+        var file = UserConfigFile();
+        try
+        {
+            if (!File.Exists(file)) return new System.Text.Json.Nodes.JsonObject();
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var root = System.Text.Json.Nodes.JsonNode.Parse(stream,
+                documentOptions: new System.Text.Json.JsonDocumentOptions
+                {
+                    CommentHandling = System.Text.Json.JsonCommentHandling.Skip,
+                    AllowTrailingCommas = true
+                });
+            return root?["mcpServers"] is System.Text.Json.Nodes.JsonObject servers
+                ? (System.Text.Json.Nodes.JsonObject)servers.DeepClone()
+                : new System.Text.Json.Nodes.JsonObject();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+                                       or InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Adds (or replaces) a user-scope server with <c>claude mcp add-json</c>.</summary>
+    public virtual Outcome AddJsonMcp(string name, System.Text.Json.Nodes.JsonObject server)
+    {
+        var run = Run(["mcp", "add-json", "--scope", "user", name, server.ToJsonString()]);
+        if (run is null) return new Outcome(false, "Claude Code CLI could not be run.");
+        return run.Value.ExitCode == 0
+            ? new Outcome(true, "added to Claude Code (user scope)")
+            : new Outcome(false, "Claude Code refused: " + Clean(run.Value.Output));
     }
 
     public virtual Outcome AddHttpMcp(string name, string url, IReadOnlyDictionary<string, string> headers)

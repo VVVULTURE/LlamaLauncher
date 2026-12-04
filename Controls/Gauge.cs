@@ -84,6 +84,23 @@ public sealed class Gauge : Control
     private static readonly IBrush GhostBrush = new SolidColorBrush(Color.Parse("#6E7E99"));
     private static readonly IBrush NeedleBrush = Brushes.White;
 
+    // Pens and tick labels don't change from frame to frame, so they are made once instead of on
+    // every redraw (the dials redraw several times a second while a model runs). Shaping the label
+    // text was most of the cost of a frame.
+    private static readonly IPen MajorPen = new Pen(MajorTickBrush, 2);
+    private static readonly IPen MinorPen = new Pen(MinorTickBrush, 1.2);
+    private static readonly IPen GhostPen = new Pen(GhostBrush, 3);
+    private static readonly IPen NeedlePen = new Pen(NeedleBrush, 4);
+    private static readonly IPen TrackPen = ArcPen(TrackBrush, 14);
+    private static readonly IPen RedPen = ArcPen(RedBrush, 4);
+    private IPen? _fillPen;
+    private IBrush? _fillPenBrush;
+
+    private (double Max, double Minor, double LabelStep, FontFamily Font)? _labelKey;
+    private readonly List<FormattedText?> _labels = [];
+
+    private static IPen ArcPen(IBrush brush, double thickness) => new Pen(brush, thickness, lineCap: PenLineCap.Flat);
+
     public override void Render(DrawingContext context)
     {
         var center = new Point(Bounds.Width / 2, Bounds.Height / 2);
@@ -93,35 +110,55 @@ public sealed class Gauge : Control
         double Angle(double v) => StartAngle + (EndAngle - StartAngle) * Math.Clamp(v / max, 0, 1);
 
         context.DrawEllipse(FaceBrush, FacePen, center, r + 44, r + 44);
-        DrawArc(context, center, r, StartAngle, EndAngle, TrackBrush, 14);
+        DrawArc(context, center, r, StartAngle, EndAngle, TrackPen);
 
         if (!double.IsNaN(RedlineFrom))
-            DrawArc(context, center, r + 12, Angle(RedlineFrom), EndAngle, RedBrush, 4);
+            DrawArc(context, center, r + 12, Angle(RedlineFrom), EndAngle, RedPen);
 
         var value = Value;
         var hasValue = !double.IsNaN(value) && value > 0;
         if (hasValue)
-            DrawArc(context, center, r, StartAngle, Angle(value), Fill ?? Brushes.Orange, 14);
+        {
+            var fill = Fill ?? Brushes.Orange;
+            if (_fillPen is null || !ReferenceEquals(_fillPenBrush, fill))
+            {
+                _fillPen = ArcPen(fill, 14);
+                _fillPenBrush = fill;
+            }
+            DrawArc(context, center, r, StartAngle, Angle(value), _fillPen);
+        }
 
         // Ticks and labels.
         var minor = MinorStep > 0 ? MinorStep : max / 10;
         var labelStep = LabelStep > 0 ? LabelStep : max / 2;
-        var typeface = new Typeface(GetValue(TextElement.FontFamilyProperty), FontStyle.Normal, FontWeight.Medium);
-        var majorPen = new Pen(MajorTickBrush, 2);
-        var minorPen = new Pen(MinorTickBrush, 1.2);
-
         var steps = (int)Math.Round(max / minor);
+        var font = GetValue(TextElement.FontFamilyProperty);
+        var key = (max, minor, labelStep, font);
+        if (_labelKey != key)
+        {
+            _labelKey = key;
+            _labels.Clear();
+            var typeface = new Typeface(font, FontStyle.Normal, FontWeight.Medium);
+            for (var i = 0; i <= steps; i++)
+            {
+                var v = i * minor;
+                _labels.Add(IsLabel(v, labelStep)
+                    ? new FormattedText(v.ToString("0.##", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
+                        FlowDirection.LeftToRight, typeface, 12, LabelBrush)
+                    : null);
+            }
+        }
+
         for (var i = 0; i <= steps; i++)
         {
             var v = i * minor;
             var a = Angle(v);
-            var isLabel = Math.Abs(v / labelStep - Math.Round(v / labelStep)) < 1e-6;
-            context.DrawLine(isLabel ? majorPen : minorPen, Polar(center, r - 12, a), Polar(center, r - (isLabel ? 24 : 18), a));
+            var text = _labels[i];
+            var isLabel = text is not null;
+            context.DrawLine(isLabel ? MajorPen : MinorPen, Polar(center, r - 12, a), Polar(center, r - (isLabel ? 24 : 18), a));
 
-            if (isLabel)
+            if (text is not null)
             {
-                var text = new FormattedText(v.ToString("0.##", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
-                    FlowDirection.LeftToRight, typeface, 12, LabelBrush);
                 var p = Polar(center, r + 28, a);
                 context.DrawText(text, new Point(p.X - text.Width / 2, p.Y - text.Height / 2));
             }
@@ -130,13 +167,13 @@ public sealed class Gauge : Control
         if (!double.IsNaN(Ghost) && Ghost > 0)
         {
             var a = Angle(Ghost);
-            context.DrawLine(new Pen(GhostBrush, 3), Polar(center, r - 9, a), Polar(center, r + 9, a));
+            context.DrawLine(GhostPen, Polar(center, r - 9, a), Polar(center, r + 9, a));
         }
 
         if (ShowNeedle && hasValue)
         {
             var a = Angle(value);
-            context.DrawLine(new Pen(NeedleBrush, 4), Polar(center, r - 20, a), Polar(center, r + 3, a));
+            context.DrawLine(NeedlePen, Polar(center, r - 20, a), Polar(center, r + 3, a));
         }
     }
 
@@ -147,7 +184,9 @@ public sealed class Gauge : Control
         return new Point(c.X + radius * Math.Sin(rad), c.Y - radius * Math.Cos(rad));
     }
 
-    private static void DrawArc(DrawingContext ctx, Point c, double radius, double from, double to, IBrush brush, double thickness)
+    private static bool IsLabel(double v, double labelStep) => Math.Abs(v / labelStep - Math.Round(v / labelStep)) < 1e-6;
+
+    private static void DrawArc(DrawingContext ctx, Point c, double radius, double from, double to, IPen pen)
     {
         if (to - from < 0.05) return;
 
@@ -158,6 +197,6 @@ public sealed class Gauge : Control
             g.ArcTo(Polar(c, radius, to), new Size(radius, radius), 0, to - from > 180, SweepDirection.Clockwise);
             g.EndFigure(false);
         }
-        ctx.DrawGeometry(null, new Pen(brush, thickness, lineCap: PenLineCap.Flat), geometry);
+        ctx.DrawGeometry(null, pen, geometry);
     }
 }

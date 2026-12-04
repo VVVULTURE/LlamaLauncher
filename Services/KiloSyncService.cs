@@ -104,9 +104,16 @@ public sealed class KiloSyncService
     {
         var dir = Environment.GetEnvironmentVariable("KILO_CONFIG_DIR");
         if (string.IsNullOrWhiteSpace(dir) && OperatingSystem.IsWindows())
-            dir = Environment.GetEnvironmentVariable("KILO_CONFIG_DIR", EnvironmentVariableTarget.User);
+            dir = (UserEnvironmentOverride ?? (name => Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User)))
+                ("KILO_CONFIG_DIR");
         return string.IsNullOrWhiteSpace(dir) ? null : dir.Trim();
     }
+
+    /// <summary>
+    /// Test hook: replaces the read of the user's saved (registry) environment, so tests do not pick
+    /// up the machine's real <c>KILO_CONFIG_DIR</c>.
+    /// </summary>
+    internal static Func<string, string?>? UserEnvironmentOverride;
 
     /// <summary>
     /// The config files Kilo reads from one directory, in load order: a later file overrides the
@@ -313,8 +320,28 @@ public sealed class KiloSyncService
             return new Result(true, false, "No Kilo config yet, so there is no GitHub server to remove.");
 
         var original = root.DeepClone();
-        var note = (remove ? GitHubMcp.Remove(root) : GitHubMcp.Apply(root, readOnly, out _)) + ShadowNote(configPath);
+        var note = (remove ? GitHubMcp.Remove(root) : GitHubMcp.Apply(root, readOnly, out _) + ProjectFolderNote(configPath))
+                   + ShadowNote(configPath);
         return Commit(configPath, root, original, existed, lenient, note);
+    }
+
+    /// <summary>
+    /// Kilo (checked in 7.8.40) also reads every <c>kilo.json(c)</c> / <c>opencode.json(c)</c> in the
+    /// folder it is started in, and in each folder above that, as a project config. A project config
+    /// may not use <c>{env:...}</c> in MCP headers, so Kilo then skips the GitHub server and shows
+    /// "Config Warning: Skipped MCP "github": variable references are not allowed in project MCP
+    /// headers". It does so even when the same file is also the global config (<c>KILO_CONFIG_DIR</c>).
+    /// This note names the folder so the user can start Kilo somewhere else.
+    /// </summary>
+    internal static string ProjectFolderNote(string configPath)
+    {
+        string? dir;
+        try { dir = Path.GetDirectoryName(Path.GetFullPath(configPath)); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return string.Empty; }
+        if (string.IsNullOrEmpty(dir)) return string.Empty;
+        return $"; NOTE: don't start Kilo in {dir} or a folder inside it. Kilo then also reads this file as a " +
+               "project config, where {env:...} headers are not allowed, and skips the GitHub server with a " +
+               "\"Config Warning\". Keep this config in a folder of its own and start Kilo in your project folder";
     }
 
     // ---- Model ---------------------------------------------------------------------
@@ -607,6 +634,10 @@ public sealed class KiloSyncService
             && !_environmentVariableSet(GitHubMcp.EnvVar))
             warnings.Add($"WARNING: {GitHubMcp.EnvVar} is not set, so the GitHub server cannot sign in " +
                          "(Setup > Add GitHub authentication, then restart the terminal Kilo runs in)");
+
+        if (enabled.Any(d => d.Transport == McpTransport.Local && d.Command.Count > 0)
+            && CommandLocator.PathQuoteWarning() is { Length: > 0 } pathWarning)
+            warnings.Add(pathWarning);
 
         return warnings.Count == 0 ? string.Empty : "; " + string.Join("; ", warnings);
     }

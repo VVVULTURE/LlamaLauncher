@@ -403,8 +403,27 @@ What gets written, all inside `env` (every other setting in the file is kept):
   rewrite it, so its comments and the `.llamalauncher.prev` backup are kept.
 - Don't give a profile an alias that starts with `claude-`. Claude Code ignores the
   context override for those ids, and the log warns about it.
-- MCP servers and LSP from the OpenCode panel are not copied to Claude Code. Add MCP
-  servers there with `claude mcp add`.
+- Loading a model does not copy MCP servers or LSP to Claude Code. To add the servers ticked
+  under **Agent tools**, press **Apply tools to Claude Code now** (see
+  [MCP servers in Claude Code](#mcp-servers-in-claude-code)).
+
+## MCP servers in Claude Code
+
+**Agent tools → Apply tools to Claude Code now** adds the ticked MCP servers to Claude Code as
+**user-scope** servers, available in every project. It works whether or not Claude Code uses a
+local model, and it doesn't touch `settings.json`. It uses Claude Code's own commands
+(`claude mcp add-json` / `claude mcp remove`). Claude Code's `.claude.json` (in `CLAUDE_CONFIG_DIR`
+when that is set) is only read, to see what is there already.
+
+- A ticked server that is missing is added. A server that is already there, under its own name
+  or under another name (found by its package or URL, as for OpenCode), is left as it is.
+- Claude Code has no "disabled" switch for user-scope servers, so an unticked server is
+  **removed**, but only when its entry is exactly what the button added. An entry you changed
+  is never removed.
+- The GitHub server is not handled here, because it carries your token. Add it with
+  **Setup → Add GitHub authentication** (tick Claude Code).
+- The button needs the native Claude Code CLI (`claude.exe` on Windows). Start a new Claude Code
+  session afterwards.
 
 ## Kilo (local model)
 
@@ -418,6 +437,17 @@ Before writing, the config is checked by `kilo config check`; if Kilo rejects it
 written. The first change to an existing file keeps a `.llamalauncher.bak` copy. Tested against
 Kilo CLI **7.8.40**. See [KILO_INTEGRATION.md](KILO_INTEGRATION.md) for what is verified, the
 config layouts, limitations and troubleshooting.
+
+Keep the Kilo config in a folder of its own, and don't start Kilo in that folder (or any folder
+inside it). Kilo also reads a `kilo.json` in the folder it starts in, and in every folder above
+it, as a *project* config. Project configs may not use `{env:...}` in MCP headers, so Kilo then
+skips the GitHub server and shows *"Config Warning: Skipped MCP "github": variable references
+are not allowed in project MCP headers"*.
+
+**MCP servers started with `npx` show as failed ("Connection closed")?** Check your Windows PATH
+for an entry with a stray double quote, such as `C:\Program Files\dotnet"`. `cmd.exe` then can't
+find `node` or `npx`, although `where npx` still can. LlamaLauncher names such entries in the
+OpenCode, Kilo and Claude Code results.
 
 ## GitHub authentication
 

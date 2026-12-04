@@ -542,8 +542,12 @@ public class KiloSyncServiceTests
         private readonly string? _kilo = Environment.GetEnvironmentVariable("KILO_CONFIG_DIR");
         private readonly string? _xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
 
+        // The machine's saved KILO_CONFIG_DIR (registry) must not leak into these tests.
+        public DefaultPath() => KiloSyncService.UserEnvironmentOverride = _ => null;
+
         public void Dispose()
         {
+            KiloSyncService.UserEnvironmentOverride = null;
             Environment.SetEnvironmentVariable("KILO_CONFIG_DIR", _kilo);
             Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", _xdg);
         }

@@ -311,7 +311,20 @@ public sealed class OpenCodeSyncService
         var mcpNote = ApplyMcp(rootObj, features);
         var lspNote = ApplyLsp(rootObj, features.EnableLsp);
         var yoloNote = ApplyYolo(rootObj, features.YoloDangerous, path, yolo);
-        return $"{mcpNote}; {lspNote}; {yoloNote}";
+        var pathNote = PathNote(features, path);
+        return $"{mcpNote}; {lspNote}; {yoloNote}{pathNote}";
+    }
+
+    /// <summary>
+    /// The stray-quote PATH warning (see <see cref="CommandLocator.PathQuoteProblems"/>) when a ticked
+    /// server is started by a command and OpenCode runs on this PC (not inside WSL).
+    /// </summary>
+    private static string PathNote(OpenCodeFeatures features, string path)
+    {
+        if (KiloSyncService.RunsInWsl(path)) return string.Empty;
+        var anyLocal = features.Catalog.Any(d => features.EnabledIds.Contains(d.Id)
+                                                 && d.Transport == McpTransport.Local && d.Command.Count > 0);
+        return anyLocal && CommandLocator.PathQuoteWarning() is { Length: > 0 } w ? "; " + w : string.Empty;
     }
 
     // ---- YOLO-DANGEROUS permissions -----------------------------------------

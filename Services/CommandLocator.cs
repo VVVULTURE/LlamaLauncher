@@ -18,8 +18,8 @@ internal static class CommandLocator
         var parts = new List<string?> { Environment.GetEnvironmentVariable("PATH") };
         if (OperatingSystem.IsWindows())
         {
-            parts.Add(Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User));
-            parts.Add(Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine));
+            parts.Add(ReadRegistryPath(EnvironmentVariableTarget.User));
+            parts.Add(ReadRegistryPath(EnvironmentVariableTarget.Machine));
         }
 
         var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -86,6 +86,65 @@ internal static class CommandLocator
             : pathext.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         foreach (var ext in extensions)
             yield return path + ext.ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// PATH entries with a stray double quote, such as <c>C:\Program Files\dotnet"</c>. Windows'
+    /// <c>cmd.exe</c> reads a quote in PATH as the start of a quoted section that runs to the next
+    /// quote, so every entry in between is merged into one folder name that does not exist. Tools
+    /// started through <c>cmd</c> (the <c>npx.cmd</c> shim, and the coding agents that launch MCP
+    /// servers with it) then cannot find <c>node</c> or <c>npx</c>, although <c>where npx</c> and
+    /// <see cref="Find"/> (which drop the quotes) still can. An entry wrapped in quotes at both ends
+    /// (<c>"C:\a;b"</c>) is valid and is not reported. Each problem is "Machine PATH: entry" or
+    /// "User PATH: entry". Windows only; empty elsewhere.
+    /// </summary>
+    public static IReadOnlyList<string> PathQuoteProblems()
+    {
+        if (!OperatingSystem.IsWindows()) return [];
+        var problems = new List<string>();
+        problems.AddRange(StrayQuoteEntries(ReadRegistryPath(EnvironmentVariableTarget.Machine)).Select(e => "Machine PATH: " + e));
+        problems.AddRange(StrayQuoteEntries(ReadRegistryPath(EnvironmentVariableTarget.User)).Select(e => "User PATH: " + e));
+        return problems;
+    }
+
+    /// <summary>Test hook: replaces the registry read of the user and machine PATH.</summary>
+    internal static Func<EnvironmentVariableTarget, string?>? RegistryPathOverride;
+
+    private static string? ReadRegistryPath(EnvironmentVariableTarget target)
+        => RegistryPathOverride is { } read ? read(target) : Environment.GetEnvironmentVariable("PATH", target);
+
+    /// <summary>
+    /// Entries of one PATH value that hold a quote that is not a matching pair around the whole
+    /// entry. Split on ';' as <c>where</c> does, so the entry reported is the one the user sees in
+    /// the Environment Variables dialog.
+    /// </summary>
+    internal static IReadOnlyList<string> StrayQuoteEntries(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || !path.Contains('"')) return [];
+        var result = new List<string>();
+        foreach (var raw in path.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var entry = raw.Trim();
+            var quotes = entry.Count(c => c == '"');
+            if (quotes == 0) continue;
+            var wrapped = quotes == 2 && entry.Length >= 2 && entry[0] == '"' && entry[^1] == '"';
+            if (!wrapped) result.Add(entry);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// A warning naming the PATH entries with a stray quote, or empty when there are none. Shared by
+    /// the OpenCode, Kilo and Claude Code results because the problem breaks all three the same way.
+    /// </summary>
+    public static string PathQuoteWarning()
+    {
+        var problems = PathQuoteProblems();
+        if (problems.Count == 0) return string.Empty;
+        return "WARNING: your PATH has an entry with a stray double quote (" + string.Join("; ", problems) +
+               "). Windows then cannot find node and npx for MCP servers started with npx (they show as failed with " +
+               "\"Connection closed\"). Remove the quote in System Properties > Environment Variables, then restart " +
+               "the terminal and the coding agent";
     }
 
     /// <summary>True when the variable has a value in this process or (Windows) the user's environment.</summary>

@@ -95,4 +95,5 @@ longer log in. The token stays valid on GitHub until you revoke it there.
 | GitHub server shows failed / "Authorization header is badly formatted" | The variable is empty in that program's environment: restart it (and its terminal) after adding the token. |
 | "GitHub rejected this token" | Expired, revoked or mistyped; create a new one. |
 | "a different `github` server is already defined" | Remove or rename it in that tool, then add again. |
+| Kilo: *Config Warning: Skipped MCP "github": variable references are not allowed in project MCP headers* | You started Kilo in the folder that holds its config. Keep the config in a folder of its own and start Kilo in your project folder (see KILO_INTEGRATION.md, Troubleshooting). |
 | Claude Code "not found" | Install the native Claude Code, or run `claude mcp add-json` yourself with the header shown above. |

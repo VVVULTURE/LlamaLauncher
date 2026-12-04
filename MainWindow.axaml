@@ -218,6 +218,12 @@
                         IsVisible="{Binding UseKilo}"
                         ToolTip.Tip="Writes the MCP servers and tool permissions to the Kilo config without loading a model. Restart Kilo afterwards."/>
 
+                <Button DockPanel.Dock="Bottom" Classes="small outline" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center" Margin="0,10,0,0"
+                        Content="Apply tools to Claude Code now" Command="{Binding ApplyClaudeToolsCommand}"
+                        IsVisible="{Binding ClaudeCodeCliFound}"
+                        ToolTip.Tip="Adds the ticked MCP servers to Claude Code (user scope) with its own claude mcp commands. Unticked servers are removed only if they are exactly what this button added. GitHub is set up in Setup &gt; Add GitHub authentication. Start a new Claude Code session afterwards."/>
+
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
                     <StackPanel>
                         <Border Classes="toolrow">
