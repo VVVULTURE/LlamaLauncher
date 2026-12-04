@@ -62,10 +62,11 @@ dotnet run
 On Windows you can also open `LlamaLauncher.csproj` in Visual Studio 2022+
 and press F5. On Linux/macOS `dotnet run` (or your IDE of choice) is all you need.
 
-> The seeded `llama-models.json` uses **Windows paths** (`C:\llama\...`). On
-> Linux/macOS, edit the *llama-server*, *models folder*, *opencode.json* and
-> *config.ini* paths in **⚙ Setup** to match your system (and note the server
-> binary has no `.exe` there).
+> The seeded `llama-models.json` starts with **no models folder**: pick yours in
+> **⚙ Setup → llama.cpp** on first run, and the profiles whose `.gguf` files are in
+> it appear. Its llama-server path is a Windows one (`C:\llama\llama-server.exe`); on
+> Linux/macOS set the *llama-server*, *opencode.json* and *config.ini* paths there too
+> (the server binary has no `.exe`).
 
 ## How it works
 

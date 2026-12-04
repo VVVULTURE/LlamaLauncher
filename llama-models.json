@@ -1,6 +1,6 @@
 {
   "LlamaServerPath": "C:\\llama\\llama-server.exe",
-  "ModelsFolder": "C:\\llama\\models",
+  "ModelsFolder": "",
   "Models": {
     "gemma-4-12B (128K q8_0)": {
       "ProfileName": "gemma-4-12B (128K q8_0)",

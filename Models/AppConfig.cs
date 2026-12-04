@@ -9,7 +9,8 @@ namespace LlamaLauncher.Models;
 public sealed class AppConfig
 {
     public string LlamaServerPath { get; set; } = @"C:\llama\llama-server.exe";
-    public string ModelsFolder { get; set; } = @"C:\llama\models";
+    /// <summary>Empty until the user picks the folder in Setup (new installs ship no machine-specific path).</summary>
+    public string ModelsFolder { get; set; } = string.Empty;
 
     /// <summary>
     /// Whether this machine uses OpenCode and LlamaLauncher should manage its config. When false,
