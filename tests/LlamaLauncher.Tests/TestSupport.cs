@@ -80,6 +80,70 @@ public sealed class RealKiloFactAttribute : FactAttribute
     }
 }
 
+/// <summary>
+/// A [Fact] that needs the real Kilo CLI and node (for the fixture MCP server). Reported as
+/// skipped, not passed, when either is missing, on every OS.
+/// </summary>
+public sealed class RealKiloWithNodeFactAttribute : FactAttribute
+{
+    public RealKiloWithNodeFactAttribute()
+    {
+        if (!new KiloCli().IsInstalled)
+            Skip = "Kilo CLI not installed on this machine";
+        else if (!CommandLocator.Exists("node"))
+            Skip = "node not found on PATH (needed for the fixture MCP server)";
+    }
+}
+
+/// <summary>A [Fact] that is reported as skipped unless a native Claude Code CLI is installed.</summary>
+public sealed class RealClaudeFactAttribute : FactAttribute
+{
+    public RealClaudeFactAttribute()
+    {
+        if (!new ClaudeCli().IsInstalled)
+            Skip = "Claude Code CLI not installed on this machine";
+        else if (!CommandLocator.Exists("node"))
+            Skip = "node not found on PATH (needed for the fixture MCP server)";
+    }
+}
+
+/// <summary>A [Fact] that is reported as skipped unless the OpenCode executable is found.</summary>
+public sealed class RealOpenCodeFactAttribute : FactAttribute
+{
+    public RealOpenCodeFactAttribute()
+    {
+        if (RealOpenCode.Find() is null)
+            Skip = "OpenCode not installed on this machine";
+        else if (!CommandLocator.Exists("node"))
+            Skip = "node not found on PATH (needed for the fixture MCP server)";
+    }
+}
+
+/// <summary>A [Fact] that only means something on Windows; reported as skipped elsewhere.</summary>
+public sealed class WindowsFactAttribute : FactAttribute
+{
+    public WindowsFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+            Skip = "Windows only";
+    }
+}
+
+public static class RealOpenCode
+{
+    /// <summary>
+    /// The native opencode executable: npm's Windows package (the opencode.cmd shim can't be
+    /// started without a shell), or opencode on PATH elsewhere.
+    /// </summary>
+    public static string? Find()
+    {
+        var npm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm",
+                               "node_modules", "opencode-ai", "node_modules", "opencode-windows-x64", "bin", "opencode.exe");
+        if (File.Exists(npm)) return npm;
+        return OperatingSystem.IsWindows() ? null : CommandLocator.Find("opencode");
+    }
+}
+
 /// <summary>Runs the real kilo executable against an isolated config directory.</summary>
 public static class RealKilo
 {

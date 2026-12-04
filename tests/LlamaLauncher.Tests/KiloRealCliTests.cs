@@ -146,11 +146,9 @@ public class KiloRealCliTests
         return result;
     }
 
-    [RealKiloFact]
+    [RealKiloWithNodeFact]
     public void McpToggles_ReallyConnectAndDisconnectServersInKilo()
     {
-        if (Environment.GetEnvironmentVariable("PATH") is not { } p || !p.Split(';').Any(d => File.Exists(Path.Combine(d, "node.exe"))))
-            return; // node needed for the fixture server; the unit tests cover the file contents
 
         using var t = new TempDir();
         var (cfg, proj) = Dirs(t);
@@ -176,11 +174,9 @@ public class KiloRealCliTests
         Assert.NotNull(Json.Read(path)["mcp"]!["good"]);
     }
 
-    [RealKiloFact]
+    [RealKiloWithNodeFact]
     public void McpServersLayout_IsAlsoUnderstoodByKilo()
     {
-        if (Environment.GetEnvironmentVariable("PATH") is not { } p || !p.Split(';').Any(d => File.Exists(Path.Combine(d, "node.exe"))))
-            return;
 
         using var t = new TempDir();
         var (cfg, proj) = Dirs(t);

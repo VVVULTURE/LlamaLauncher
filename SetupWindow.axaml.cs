@@ -26,6 +26,7 @@ public partial class SetupWindow : Window
     {
         _viewModel = viewModel;
         DataContext = viewModel;
+        viewModel.RefreshPushHookStatus(); // an agent may have been edited since Setup was last open
     }
 
     private void Close_Click(object? sender, RoutedEventArgs e) => Close();

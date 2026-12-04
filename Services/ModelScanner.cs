@@ -26,7 +26,7 @@ public sealed class ModelScanner
             .Select(name => name!)
             // Skip vision projectors; they are not loadable base models. Most are named
             // "mmproj-<model>.gguf", but some repos use "<model>-mmproj-f16.gguf".
-            .Where(name => !IsMmProj(name))
+            .Where(name => !IsProjectorFile(folder, name))
             .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -34,4 +34,16 @@ public sealed class ModelScanner
     /// <summary>True for a vision projector file name (contains "mmproj" anywhere, any case).</summary>
     public static bool IsMmProj(string fileName)
         => fileName.Contains("mmproj", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether a file named like a projector really is one. Projectors are CLIP models with no
+    /// language-model layers, so the GGUF reader finds no layer count in them; a real model that
+    /// happens to have "mmproj" in its name does have one and is kept in the list.
+    /// </summary>
+    internal static bool IsProjectorFile(string folder, string fileName)
+    {
+        if (!IsMmProj(fileName)) return false;
+        var info = GgufInfoReader.Get(Path.Combine(folder, fileName));
+        return info is null || string.Equals(info.Architecture, "clip", StringComparison.OrdinalIgnoreCase);
+    }
 }

@@ -89,10 +89,29 @@ public sealed class ModelConfigViewModel : ObservableObject
     // ---- Public properties (edits mark dirty) ------------------------------
     public string Alias { get => _alias; set => SetEdit(ref _alias, value); }
     public string Host { get => _host; set => SetEdit(ref _host, value); }
-    public int Port { get => _port; set => SetEdit(ref _port, value); }
+    /// <summary>1-65535; a typed value outside that range is clamped so llama-server never gets an impossible port.</summary>
+    public int Port
+    {
+        get => _port;
+        set
+        {
+            var clamped = Math.Clamp(value, 1, 65535);
+            // Unchanged after clamping: still tell the view, so the box shows the clamped number.
+            if (!SetEdit(ref _port, clamped) && clamped != value) OnPropertyChanged();
+        }
+    }
     public int GpuLayers { get => _gpuLayers; set => SetEdit(ref _gpuLayers, value); }
     public bool FlashAttention { get => _flashAttention; set => SetEdit(ref _flashAttention, value); }
-    public int ContextSize { get => _contextSize; set => SetEdit(ref _contextSize, value); }
+    /// <summary>Tokens; 0 means the model's own trained context. Negative values become 0.</summary>
+    public int ContextSize
+    {
+        get => _contextSize;
+        set
+        {
+            var clamped = Math.Max(0, value);
+            if (!SetEdit(ref _contextSize, clamped) && clamped != value) OnPropertyChanged();
+        }
+    }
 
     public bool SpeculativeEnabled { get => _speculativeEnabled; set => SetEdit(ref _speculativeEnabled, value); }
     public string SpecType { get => _specType; set => SetEdit(ref _specType, value); }

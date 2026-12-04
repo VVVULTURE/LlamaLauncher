@@ -495,6 +495,124 @@
                     </StackPanel>
                 </Border>
 
+                <!-- ================= Push notifications ================= -->
+                <Border Classes="card">
+                    <StackPanel>
+                        <DockPanel>
+                            <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding PushEnabled, Mode=TwoWay}" VerticalAlignment="Center"
+                                          ToolTip.Tip="Send important events to your phone through your Pushover account."/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Classes="h" Text="Push notifications"/>
+                                <TextBlock Classes="note" TextWrapping="Wrap"
+                                           Text="Sends the events you pick below to your phone through Pushover, for example when a coding agent is waiting for you or has finished."/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <StackPanel IsVisible="{Binding PushEnabled}" Margin="0,8,0,0">
+                            <!-- Account -->
+                            <Grid ColumnDefinitions="*,12,*">
+                                <StackPanel Grid.Column="0" Classes="field">
+                                    <TextBlock Classes="lbl" Text="User key"/>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="Dashboard" Command="{Binding OpenPushoverDashboardCommand}" Margin="8,0,0,0"
+                                                ToolTip.Tip="Opens pushover.net, where your user key is shown after you log in."/>
+                                        <TextBox Classes="mono" PasswordChar="●" Text="{Binding PushUserKey, Mode=TwoWay}"
+                                                 Watermark="30 letters and digits"
+                                                 ToolTip.Tip="Your Pushover user key (or a group key), from the top of the Pushover dashboard."/>
+                                    </DockPanel>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Classes="field">
+                                    <TextBlock Classes="lbl" Text="Application API token"/>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="Create app" Command="{Binding OpenPushoverAppPageCommand}" Margin="8,0,0,0"
+                                                ToolTip.Tip="Opens pushover.net/apps/build. Name the application LlamaLauncher and copy its API token here."/>
+                                        <TextBox Classes="mono" PasswordChar="●" Text="{Binding PushAppToken, Mode=TwoWay}"
+                                                 Watermark="30 letters and digits"
+                                                 ToolTip.Tip="The API token of a Pushover application you created for LlamaLauncher."/>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,12,*">
+                                <StackPanel Grid.Column="0" Classes="field">
+                                    <TextBlock Classes="lbl" Text="Device (optional)"/>
+                                    <TextBox Classes="mono" Text="{Binding PushDevice, Mode=TwoWay}" Watermark="Blank: all your devices"
+                                             ToolTip.Tip="Send only to this Pushover device name, e.g. the name of your phone. Separate several with commas."/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom" Margin="0,0,0,9">
+                                    <Button Classes="primary" Content="Send test" Command="{Binding SendTestPushCommand}"
+                                            ToolTip.Tip="Sends a test notification to your phone."/>
+                                    <Button Content="Check keys" Command="{Binding CheckPushKeysCommand}"
+                                            ToolTip.Tip="Asks Pushover whether the user key and token are valid and lists your devices. Sends nothing."/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Classes="note danger" TextWrapping="Wrap" Text="{Binding PushKeyProblem}"
+                                       IsVisible="{Binding PushKeyProblem, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                            <TextBlock TextWrapping="Wrap" Margin="0,0,0,4" Text="{Binding PushResult}"
+                                       IsVisible="{Binding PushResult, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                            <TextBlock Classes="note" TextWrapping="Wrap"
+                                       Text="The keys are saved in LlamaLauncher's settings file on this PC. The coding agents never see them."/>
+
+                            <!-- Events -->
+                            <TextBlock Classes="lbl" Margin="0,12,0,2" Text="Send a notification when"/>
+                            <Grid ColumnDefinitions="*,12,*">
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Classes="note" Text="Coding agents (Claude Code, OpenCode, Kilo)" Margin="0,2,0,2"/>
+                                    <CheckBox IsChecked="{Binding PushAgentWaiting, Mode=TwoWay}"
+                                              Content="An agent is waiting for your input"
+                                              ToolTip.Tip="A permission prompt, a question or an MCP form that is still open after about 6 seconds, so answering at the keyboard sends nothing."/>
+                                    <CheckBox IsChecked="{Binding PushAgentDone, Mode=TwoWay}"
+                                              Content="An agent has finished its task"
+                                              ToolTip.Tip="The agent's turn ended and it is ready for your next prompt. Sub-agents finishing inside a bigger task don't count."/>
+                                    <CheckBox IsChecked="{Binding PushIncludeReply, Mode=TwoWay}" Margin="24,0,0,0"
+                                              IsEnabled="{Binding PushAgentDone}"
+                                              Content="Include the start of the agent's reply"
+                                              ToolTip.Tip="Up to 300 characters of the agent's last message are sent to Pushover. Turn off to send only &quot;finished&quot;."/>
+                                    <CheckBox IsChecked="{Binding PushAgentError, Mode=TwoWay}"
+                                              Content="An agent stopped with an error"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Classes="note" Text="LlamaLauncher" Margin="0,2,0,2"/>
+                                    <CheckBox IsChecked="{Binding PushModelReady, Mode=TwoWay}"
+                                              Content="A model has finished loading"/>
+                                    <CheckBox IsChecked="{Binding PushServerExited, Mode=TwoWay}"
+                                              Content="llama-server stopped unexpectedly"
+                                              ToolTip.Tip="A crash or out-of-memory exit; not when you press Stop or switch models. Sent at high priority."/>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Agent connection -->
+                            <StackPanel IsVisible="{Binding HasAgentClients}" Margin="0,12,0,0">
+                                <TextBlock Classes="lbl" Text="Connect the coding agents"/>
+                                <TextBlock Classes="note" TextWrapping="Wrap" Margin="0,0,0,6"
+                                           Text="Claude Code gets three small HTTP hooks in its settings.json, and OpenCode and Kilo get a plugin file beside their config. They only tell LlamaLauncher what happened; LlamaLauncher decides what to send, so changing the ticks above needs no reinstall."/>
+                                <Grid ColumnDefinitions="110,12,*">
+                                    <StackPanel Grid.Column="0" Classes="field">
+                                        <TextBlock Classes="lbl" Text="Port"/>
+                                        <TextBox HorizontalContentAlignment="Center" Text="{Binding PushPortText, Mode=TwoWay}"
+                                                 ToolTip.Tip="LlamaLauncher listens on this port for the agents' events (1024 to 65535)."/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Classes="field">
+                                        <TextBlock Classes="lbl" Text="Address the agents use to reach this PC"/>
+                                        <TextBox Classes="mono" Text="{Binding PushAgentHost, Mode=TwoWay}" Watermark="Blank: 127.0.0.1"
+                                                 ToolTip.Tip="Leave blank when the agents run on this PC. For agents in WSL with NAT networking, enter this PC's LAN address."/>
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Classes="note danger" TextWrapping="Wrap" Text="{Binding PushNetworkNote}" Margin="0,0,0,4"
+                                           IsVisible="{Binding PushNetworkNote, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                                <TextBlock Classes="ok" TextWrapping="Wrap" Text="{Binding PushHookStatus}"/>
+                                <TextBlock Classes="note" TextWrapping="Wrap" Margin="0,2,0,0" Text="{Binding PushListenerStatus}"
+                                           IsVisible="{Binding PushListenerStatus, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,2">
+                                    <Button Content="Install in coding agents" Command="{Binding InstallPushHooksCommand}"
+                                            ToolTip.Tip="Adds the hook or plugin to each coding agent picked above. Shows the files first. Restart OpenCode or Kilo afterwards; Claude Code picks it up by itself."/>
+                                    <Button Content="Remove from coding agents" Command="{Binding RemovePushHooksCommand}"
+                                            ToolTip.Tip="Removes only what LlamaLauncher added. Your own hooks and plugins are left alone."/>
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- ================= Updates ================= -->
                 <Border Classes="card">
                     <DockPanel>

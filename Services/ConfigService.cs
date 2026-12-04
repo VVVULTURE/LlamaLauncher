@@ -114,8 +114,14 @@ public sealed class ConfigService
         if (TryRead(ConfigPath, out var cfg, out var error, out var repairs))
         {
             if (repairs is not null)
+            {
+                // Dropped profiles would be gone for good after two saves (the .bak only keeps one
+                // version back), so keep the file as it was.
+                var copy = repairs.Contains("dropped", StringComparison.Ordinal) ? PreserveCopy("before-repair", skipIfSame: true) : null;
                 LoadWarning = $"Config had entries that couldn't be used as-is and were repaired: {repairs}. " +
-                              "The next save writes the repaired version.";
+                              "The next save writes the repaired version." +
+                              (copy is null ? string.Empty : $" The file as it was is kept as {copy}.");
+            }
             return cfg;
         }
 
@@ -198,6 +204,18 @@ public sealed class ConfigService
         cfg.UseClaudeCode ??= !string.IsNullOrWhiteSpace(cfg.ClaudeCodeSettingsPath);
         cfg.UseKilo ??= !string.IsNullOrWhiteSpace(cfg.KiloConfigPath);
         cfg.GpuCardId ??= defaults.GpuCardId;
+
+        cfg.Push ??= new PushSettings();
+        cfg.Push.UserKey ??= string.Empty;
+        cfg.Push.AppToken ??= string.Empty;
+        cfg.Push.Device ??= string.Empty;
+        cfg.Push.AgentHost ??= string.Empty;
+        cfg.Push.ListenerSecret ??= string.Empty;
+        if (cfg.Push.ListenPort is < 1024 or > 65535)
+        {
+            notes.Add($"push notification port {cfg.Push.ListenPort} is out of range, reset to {PushSettings.DefaultListenPort}");
+            cfg.Push.ListenPort = PushSettings.DefaultListenPort;
+        }
         // EnabledMcpServers stays nullable on purpose: null means "never chosen, use the defaults".
 
         if (cfg.GpuCards is null)
@@ -258,17 +276,31 @@ public sealed class ConfigService
     }
 
     /// <summary>Copies the unreadable config to a timestamped name; returns that path, or null if it failed.</summary>
-    private string? PreserveUnreadable()
+    private string? PreserveUnreadable() => PreserveCopy("unreadable", skipIfSame: false);
+
+    /// <summary>
+    /// Copies the config to "&lt;name&gt;.&lt;kind&gt;-&lt;timestamp&gt;.json" beside it; returns that path, or null if
+    /// it failed. With <paramref name="skipIfSame"/>, an earlier copy with the same content is reused.
+    /// </summary>
+    private string? PreserveCopy(string kind, bool skipIfSame)
     {
         try
         {
-            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
             var dir = Path.GetDirectoryName(ConfigPath) ?? string.Empty;
             var name = Path.GetFileNameWithoutExtension(ConfigPath);
-            // Never overwrite an earlier copy: two failures in the same second get -2, -3...
-            var target = Path.Combine(dir, $"{name}.unreadable-{stamp}.json");
+            if (skipIfSame)
+            {
+                var current = File.ReadAllBytes(ConfigPath);
+                foreach (var earlier in Directory.EnumerateFiles(dir, $"{name}.{kind}-*.json"))
+                    if (File.ReadAllBytes(earlier).AsSpan().SequenceEqual(current))
+                        return earlier;
+            }
+
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            // Never overwrite an earlier copy: two in the same second get -2, -3...
+            var target = Path.Combine(dir, $"{name}.{kind}-{stamp}.json");
             for (var n = 2; File.Exists(target); n++)
-                target = Path.Combine(dir, $"{name}.unreadable-{stamp}-{n}.json");
+                target = Path.Combine(dir, $"{name}.{kind}-{stamp}-{n}.json");
             File.Copy(ConfigPath, target, overwrite: false);
             return target;
         }

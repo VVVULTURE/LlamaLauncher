@@ -99,7 +99,7 @@ internal static class AgentConfigFile
                 {
                     try
                     {
-                        File.Copy(path, pristine, overwrite: false);
+                        AtomicFile.Copy(path, pristine, overwrite: false);
                         note = $"; your original file was backed up to {pristine}";
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

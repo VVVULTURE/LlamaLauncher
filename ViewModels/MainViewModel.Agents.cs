@@ -176,5 +176,6 @@ public sealed partial class MainViewModel
         ApplyKiloFeaturesCommand?.RaiseCanExecuteChanged();
         RaiseGitHubCommands();
         UpdateClientStatuses();
+        RefreshPushHookStatus();
     }
 }

@@ -372,11 +372,21 @@ public partial class MainWindow : Window
             var names = string.Join(Environment.NewLine, _viewModel.UnsavedProfileNames);
             var choice = await Dialogs.AskUnsavedEditsAsync(this, names);
             if (choice == UnsavedEditsChoice.Cancel) return;
-            if (choice == UnsavedEditsChoice.Save) _viewModel.SaveAllUnsavedEdits();
+            if (choice == UnsavedEditsChoice.Save && !_viewModel.SaveAllUnsavedEdits())
+            {
+                // Nothing was written: don't close as if it had been.
+                var closeAnyway = await Dialogs.ConfirmAsync(this, "Changes not saved",
+                    (_viewModel.ConfigSaveError ?? "The settings file couldn't be written.") + Environment.NewLine + Environment.NewLine +
+                    "Close anyway and lose these changes? Choose Cancel to keep LlamaLauncher open and try again.",
+                    "Close anyway");
+                if (!closeAnyway) return;
+            }
         }
         catch (Exception ex)
         {
+            // Saving threw: keep the window open so the edits aren't lost; the log says why.
             _viewModel.ReportUiError("Saving changes on close", ex);
+            return;
         }
         finally
         {

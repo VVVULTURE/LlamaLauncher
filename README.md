@@ -62,10 +62,11 @@ dotnet run
 On Windows you can also open `LlamaLauncher.csproj` in Visual Studio 2022+
 and press F5. On Linux/macOS `dotnet run` (or your IDE of choice) is all you need.
 
-> The seeded `llama-models.json` uses **Windows paths** (`C:\llama\...`). On
-> Linux/macOS, edit the *llama-server*, *models folder*, *opencode.json* and
-> *config.ini* paths in **⚙ Setup** to match your system (and note the server
-> binary has no `.exe` there).
+> The seeded `llama-models.json` starts with **no models folder**: pick yours in
+> **⚙ Setup → llama.cpp** on first run, and the profiles whose `.gguf` files are in
+> it appear. Its llama-server path is a Windows one (`C:\llama\llama-server.exe`); on
+> Linux/macOS set the *llama-server*, *opencode.json* and *config.ini* paths there too
+> (the server binary has no `.exe`).
 
 ## How it works
 
@@ -288,6 +289,9 @@ works without admin rights:
 You can always point the *config.ini* path in **⚙ Setup** somewhere else (e.g.
 your llama.cpp working directory) so `llama-server --models-preset` finds it.
 
+The Pushover keys for push notifications are saved in `llama-models.json` (under `Push`), so don't share
+that file as it is.
+
 ## OpenCode agent tools (MCP servers + LSP)
 
 The **Agent tools** list on the left of the main window sets OpenCode up for C#/.NET work.
@@ -384,6 +388,41 @@ press **Add / update**. The token is kept in your user environment variable
 `GITHUB_PERSONAL_ACCESS_TOKEN`; the tools' configs only reference it. **Read-only GitHub access** (on by
 default) lets the agents read issues, pull requests and code without being able to change anything.
 See [GITHUB_AUTH.md](GITHUB_AUTH.md).
+
+## Push notifications (Pushover)
+
+**⚙ Setup → Push notifications** sends important events to your phone through a
+[Pushover](https://pushover.net) account. Turn the switch on, then paste your **user key** (from the Pushover
+dashboard) and the **API token** of a Pushover application you create for LlamaLauncher (**Create app** opens
+the page). The **Device** field is optional. **Send test** sends a test notification. **Check keys** checks the
+keys with Pushover and lists your devices without sending anything.
+
+Pick what to send:
+
+| Event | Where it comes from |
+|---|---|
+| A coding agent is waiting for your input | Claude Code's `Notification` hook (permission prompts, MCP forms); OpenCode/Kilo `permission.asked`, `question.asked`, `form.created`. Only if it's still open after about 6 s, so answering at the keyboard sends nothing. |
+| A coding agent has finished its task | Claude Code's `Stop` hook (skipped while background tasks are pending); OpenCode/Kilo going idle with no session busy, so a sub-agent finishing inside a task doesn't count. The start of the reply can be included. |
+| A coding agent stopped with an error | Claude Code's `StopFailure` hook; OpenCode/Kilo `session.error` / `session.execution.failed` (pressing Esc doesn't count). |
+| A model has finished loading | LlamaLauncher (off by default). |
+| llama-server stopped unexpectedly | LlamaLauncher: a crash or out-of-memory exit, not Stop or a model switch. Sent at high priority. |
+
+**Install in coding agents** connects the agents picked under Coding agents. It shows the files first:
+- **Claude Code:** three `"type": "http"` hooks in settings.json. Claude Code posts its hook JSON to
+  LlamaLauncher, and if LlamaLauncher isn't running, Claude carries on as normal.
+- **OpenCode and Kilo:** a plugin file, `llamalauncher-notify.js`, in the `plugins` folder beside the config
+  (or `.opencode/plugins` / `.kilo/plugins` for a project-root config). It's plain JavaScript with no
+  dependencies and works with both plugin formats: OpenCode 2.x's `setup()` and the `server()` form used by
+  OpenCode 1.x and Kilo. Restart OpenCode or Kilo after installing.
+
+The hooks only tell LlamaLauncher what happened, on `http://127.0.0.1:47321/llamalauncher/<secret>/<agent>`.
+LlamaLauncher decides what to send, so the Pushover keys never leave its settings file and changing the ticks
+needs no reinstall. Repeats of the same event from the same session within 20 s are sent once. **Remove from
+coding agents** takes out only what LlamaLauncher added.
+
+**Agents in WSL:** with WSL's NAT networking, 127.0.0.1 inside WSL is not Windows. Set **Address the agents
+use to reach this PC** to the PC's LAN address (the one WSL uses for llama-server), allow the port through
+Windows Firewall, and press **Install** again. Setup warns when a picked agent's config is inside WSL.
 
 ## Packaging & releases
 

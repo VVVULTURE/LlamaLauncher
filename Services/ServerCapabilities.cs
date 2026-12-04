@@ -102,17 +102,21 @@ public sealed record ServerCapabilities(bool HasLoadMode, bool HasMmapPlusMlock)
 
     private static string KeyFor(string serverExePath)
     {
-        long ticks;
+        long ticks, length;
         try
         {
-            ticks = File.GetLastWriteTimeUtc(serverExePath).Ticks;
+            // Size too: copying a build keeps its timestamp, so two builds can share one.
+            var file = new FileInfo(serverExePath);
+            ticks = file.LastWriteTimeUtc.Ticks;
+            length = file.Exists ? file.Length : 0;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
                                        or NotSupportedException)
         {
             ticks = 0; // the probe itself reports what is wrong with the file
+            length = 0;
         }
-        return serverExePath + "|" + ticks;
+        return serverExePath + "|" + ticks + "|" + length;
     }
 
     private static Lazy<(ServerCapabilities Caps, string? Warning)> Entry(string serverExePath)

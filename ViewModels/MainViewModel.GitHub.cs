@@ -147,6 +147,11 @@ public sealed partial class MainViewModel
             var check = await GitHub.CheckAsync(GitHubToken);
             GitHubResult = check.Message;
         }
+        catch (Exception ex)
+        {
+            // Fire-and-forget from the command: show the failure instead of leaving "Asking GitHub…".
+            GitHubResult = "Checking the token failed: " + SecretMask.Mask(ex.Message);
+        }
         finally { GitHubBusy = false; }
     }
 

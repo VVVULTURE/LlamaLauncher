@@ -605,6 +605,7 @@ public sealed partial class MainViewModel
         var exe = string.IsNullOrWhiteSpace(ServerPath) ? "llama-server" : Path.GetFileName(ServerPath);
         var cfg = Editor.ToModel();
         CommandPreview = LlamaServerLauncher.EnvironmentPrefix(cfg) + exe + " "
-                         + _launcher.BuildArguments(cfg, _config.ModelsFolder, _caps);
+                         + _launcher.BuildArguments(cfg, _config.ModelsFolder, _caps,
+                             string.IsNullOrWhiteSpace(ServerPath) ? null : Path.GetDirectoryName(ServerPath));
     }
 }

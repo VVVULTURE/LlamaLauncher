@@ -495,7 +495,7 @@ public class GitHubAuthRealToolTests(ITestOutputHelper output)
 {
     private const string Token = "ghp_" + "REALTOOLTESTREALTOOLTESTREALTOOL01";
 
-    [RealKiloFact]
+    [RealKiloWithNodeFact]
     public void Kilo_SendsTheTokenFromTheEnvironmentVariable_ThatTheConfigOnlyReferences()
     {
         using var t = new TempDir();
@@ -521,10 +521,9 @@ public class GitHubAuthRealToolTests(ITestOutputHelper output)
         Assert.Contains("Bearer " + Token, server.ReceivedAuthorizations());
     }
 
-    [Fact]
+    [RealClaudeFact]
     public void ClaudeCode_StoresAReference_AndSendsTheRealTokenToTheServer()
     {
-        if (!new ClaudeCli().IsInstalled) { output.WriteLine("Claude Code CLI not installed: skipped"); return; }
 
         using var t = new TempDir();
         var claudeDir = Path.Combine(t.Path, "claude"); Directory.CreateDirectory(claudeDir);
@@ -555,18 +554,10 @@ public class GitHubAuthRealToolTests(ITestOutputHelper output)
         Assert.False(cli.GetMcp("github").Exists);
     }
 
-    private static string? FindOpenCode()
-    {
-        var npm = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm",
-                               "node_modules", "opencode-ai", "node_modules", "opencode-windows-x64", "bin", "opencode.exe");
-        return File.Exists(npm) ? npm : null;
-    }
-
-    [Fact]
+    [RealOpenCodeFact]
     public void OpenCode_SendsTheTokenFromTheEnvironmentVariable_ThatTheConfigOnlyReferences()
     {
-        var exe = FindOpenCode();
-        if (exe is null) { output.WriteLine("OpenCode not installed: skipped"); return; }
+        var exe = RealOpenCode.Find()!;
 
         using var t = new TempDir();
         var cfg = Path.Combine(t.Path, "cfg"); var proj = Path.Combine(t.Path, "proj");

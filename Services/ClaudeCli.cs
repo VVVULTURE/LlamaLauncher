@@ -72,6 +72,13 @@ public partial class ClaudeCli
         return null;
     }
 
+    /// <summary>
+    /// What Claude Code has for <paramref name="name"/>. Scope, type and URL come from
+    /// <c>claude mcp get</c>. Newer Claude Code (2.1.x) prints headers with environment variables
+    /// already filled in (<c>Bearer ghp_...</c> instead of <c>Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}</c>),
+    /// so for a user-scope server the headers are read as stored, from Claude Code's
+    /// <c>.claude.json</c> (read only; the app never writes that file).
+    /// </summary>
     public virtual McpEntry GetMcp(string name)
     {
         var run = Run(["mcp", "get", name]);
@@ -83,8 +90,64 @@ public partial class ClaudeCli
             var m = Regex.Match(run.Value.Output, @"(?m)^\s*" + Regex.Escape(label) + @":\s*(.*?)\s*$");
             return m.Success ? m.Groups[1].Value : "";
         }
-        return new McpEntry(true, Field("Scope"), Field("Type"), Field("URL"), Field("Authorization"),
-                            Field(GitHubMcp.ReadOnlyHeader));
+
+        var scope = Field("Scope");
+        var authorization = Field("Authorization");
+        var readOnly = Field(GitHubMcp.ReadOnlyHeader);
+        if (scope.Contains("User", StringComparison.OrdinalIgnoreCase) &&
+            ReadStoredUserHeaders(UserConfigFile(), name) is { } stored)
+        {
+            authorization = stored.TryGetValue("Authorization", out var a) ? a : string.Empty;
+            readOnly = stored.TryGetValue(GitHubMcp.ReadOnlyHeader, out var r) ? r : string.Empty;
+        }
+        return new McpEntry(true, scope, Field("Type"), Field("URL"), authorization, readOnly);
+    }
+
+    /// <summary>
+    /// Claude Code's own settings file: <c>$CLAUDE_CONFIG_DIR/.claude.json</c> when that variable is
+    /// set (for the child process or this one), otherwise <c>.claude.json</c> in the home folder.
+    /// </summary>
+    internal string UserConfigFile()
+    {
+        string? dir = null;
+        if (_environment is not null && _environment.TryGetValue("CLAUDE_CONFIG_DIR", out var d)) dir = d;
+        dir ??= Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+        return string.IsNullOrWhiteSpace(dir)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude.json")
+            : Path.Combine(dir, ".claude.json");
+    }
+
+    /// <summary>
+    /// The headers of the user-scope MCP server <paramref name="name"/> exactly as stored in
+    /// <paramref name="configFile"/> (top-level <c>mcpServers</c>), header names matched without
+    /// regard to case. Null when the file, the server or its headers can't be read.
+    /// </summary>
+    internal static Dictionary<string, string>? ReadStoredUserHeaders(string configFile, string name)
+    {
+        try
+        {
+            if (!File.Exists(configFile)) return null;
+            using var stream = new FileStream(configFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var root = System.Text.Json.Nodes.JsonNode.Parse(stream,
+                documentOptions: new System.Text.Json.JsonDocumentOptions
+                {
+                    CommentHandling = System.Text.Json.JsonCommentHandling.Skip,
+                    AllowTrailingCommas = true
+                });
+            if (root?["mcpServers"]?[name] is not System.Text.Json.Nodes.JsonObject server) return null;
+
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (server["headers"] is System.Text.Json.Nodes.JsonObject h)
+                foreach (var (key, value) in h)
+                    if (value is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var text))
+                        headers[key] = text;
+            return headers;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+                                       or InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
     }
 
     public virtual Outcome AddHttpMcp(string name, string url, IReadOnlyDictionary<string, string> headers)

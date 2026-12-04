@@ -9,7 +9,8 @@ namespace LlamaLauncher.Models;
 public sealed class AppConfig
 {
     public string LlamaServerPath { get; set; } = @"C:\llama\llama-server.exe";
-    public string ModelsFolder { get; set; } = @"C:\llama\models";
+    /// <summary>Empty until the user picks the folder in Setup (new installs ship no machine-specific path).</summary>
+    public string ModelsFolder { get; set; } = string.Empty;
 
     /// <summary>
     /// Whether this machine uses OpenCode and LlamaLauncher should manage its config. When false,
@@ -107,6 +108,9 @@ public sealed class AppConfig
     /// pull requests and code but cannot push, merge or edit anything on GitHub.
     /// </summary>
     public bool GitHubReadOnly { get; set; } = true;
+
+    /// <summary>Pushover account and the events sent to it (Setup's "Push notifications" card).</summary>
+    public PushSettings Push { get; set; } = new();
 
     /// <summary>When true, the app asks GitHub for a newer release each time it starts.</summary>
     public bool CheckForUpdatesOnStartup { get; set; } = true;

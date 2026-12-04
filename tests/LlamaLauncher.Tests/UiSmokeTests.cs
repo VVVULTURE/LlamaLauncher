@@ -279,4 +279,38 @@ public class UiSmokeTests(ITestOutputHelper output)
 
         win.Close();
     }
+
+    [AvaloniaFact]
+    public void PushCard_AsksForTheKeysOnlyWhenSwitchedOn_AndRenders()
+    {
+        var vm = new MainViewModel { UseClaudeCode = true, ClaudeCodePath = Path.Combine(Path.GetTempPath(), "push-ui-smoke", "settings.json") };
+        var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
+        win.Show();
+
+        Assert.Contains(All<TextBlock>(win), t => t.Text == "Push notifications");
+        TextBox[] KeyBoxes() => All<TextBox>(win).Where(b => b.Watermark is "30 letters and digits").ToArray();
+        Assert.Equal(2, KeyBoxes().Length);
+        Assert.All(KeyBoxes(), b => Assert.False(b.IsEffectivelyVisible));          // switched off: no keys asked for
+        Assert.False(vm.SendTestPushCommand.CanExecute(null));
+
+        vm.PushEnabled = true;
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.All(KeyBoxes(), b => Assert.True(b.IsEffectivelyVisible));
+        Assert.True(vm.SendTestPushCommand.CanExecute(null));
+        Assert.True(vm.InstallPushHooksCommand.CanExecute(null));                  // Claude Code picked with a path
+        Assert.Contains("Claude Code: hooks not installed", vm.PushHookStatus);
+
+        vm.PushUserKey = "short";
+        Assert.Contains("30 letters and digits", vm.PushKeyProblem);
+
+        Directory.CreateDirectory(ShotDir);
+        var scroller = All<ScrollViewer>(win).OrderByDescending(v => v.Extent.Height).First();
+        var header = All<TextBlock>(win).First(t => t.Text == "Push notifications");
+        scroller.Offset = new Vector(0, Math.Max(0, kiloHeaderTop(scroller, header) - 8));
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        var shot = Path.Combine(ShotDir, "setup-push.png");
+        win.CaptureRenderedFrame()!.Save(shot);
+        output.WriteLine("screenshot: " + shot);
+        win.Close();
+    }
 }

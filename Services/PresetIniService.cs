@@ -103,6 +103,16 @@ public sealed class PresetIniService
         sb.AppendLine(";");
         sb.AppendLine("; Launch the router directly from llama-server:");
         sb.AppendLine($";   {envPrefix}llama-server --models-preset \"{self}\" --host {host} --port {port}");
+        // The router serves every model on one address; profiles may each name their own.
+        var addresses = configured
+            .Select(m => (string.IsNullOrWhiteSpace(m.Host) ? "127.0.0.1" : OneLine(m.Host.Trim())) + ":" + m.Port.ToString(Ci))
+            .Distinct(System.StringComparer.OrdinalIgnoreCase).ToList();
+        if (addresses.Count > 1)
+        {
+            sb.AppendLine($"; (host and port are the first profile's. The profiles use {addresses.Count} different addresses:");
+            sb.AppendLine($";  {string.Join(", ", addresses.Take(6))}{(addresses.Count > 6 ? ", ..." : string.Empty)}.");
+            sb.AppendLine("; The router serves all of them on the one address you start it with.)");
+        }
         if (usesGpuSettings)
         {
             sb.AppendLine(";");
