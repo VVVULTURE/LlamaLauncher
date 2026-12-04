@@ -12,7 +12,9 @@ namespace LlamaLauncher.Services;
 public partial class ClaudeCli
 {
     /// <summary>What <c>claude mcp get &lt;name&gt;</c> reported.</summary>
-    public sealed record McpEntry(bool Exists, string Scope, string Type, string Url, string Authorization);
+    /// <param name="ReadOnly">The X-MCP-Readonly header's value, or empty when it is not set.</param>
+    public sealed record McpEntry(bool Exists, string Scope, string Type, string Url, string Authorization,
+                                  string ReadOnly = "");
 
     public readonly record struct Outcome(bool Ok, string Message);
 
@@ -81,7 +83,8 @@ public partial class ClaudeCli
             var m = Regex.Match(run.Value.Output, @"(?m)^\s*" + Regex.Escape(label) + @":\s*(.*?)\s*$");
             return m.Success ? m.Groups[1].Value : "";
         }
-        return new McpEntry(true, Field("Scope"), Field("Type"), Field("URL"), Field("Authorization"));
+        return new McpEntry(true, Field("Scope"), Field("Type"), Field("URL"), Field("Authorization"),
+                            Field(GitHubMcp.ReadOnlyHeader));
     }
 
     public virtual Outcome AddHttpMcp(string name, string url, IReadOnlyDictionary<string, string> headers)

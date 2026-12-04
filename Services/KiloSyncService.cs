@@ -146,12 +146,14 @@ public sealed class KiloSyncService
     /// Makes sure the Kilo config has an enabled GitHub MCP server that reads its token from the
     /// GITHUB_PERSONAL_ACCESS_TOKEN environment variable. The token itself is never written.
     /// </summary>
-    public Result ApplyGitHubAuth(string configPath) => EditGitHub(configPath, remove: false);
+    /// <param name="readOnly">True: GitHub's server offers its read tools only. False: read and write.
+    /// Null: an existing entry's read-only setting is left as it is.</param>
+    public Result ApplyGitHubAuth(string configPath, bool? readOnly = null) => EditGitHub(configPath, remove: false, readOnly);
 
     /// <summary>Removes the GitHub server entry, if it is exactly the one this app writes.</summary>
-    public Result RemoveGitHubAuth(string configPath) => EditGitHub(configPath, remove: true);
+    public Result RemoveGitHubAuth(string configPath) => EditGitHub(configPath, remove: true, readOnly: null);
 
-    private Result EditGitHub(string configPath, bool remove)
+    private Result EditGitHub(string configPath, bool remove, bool? readOnly)
     {
         if (string.IsNullOrWhiteSpace(configPath))
             return new Result(false, false, "Kilo config path not set; skipped.");
@@ -162,7 +164,7 @@ public sealed class KiloSyncService
             return new Result(true, false, "No Kilo config yet, so there is no GitHub server to remove.");
 
         var original = root.DeepClone();
-        var note = remove ? GitHubMcp.Remove(root) : GitHubMcp.Apply(root, out _);
+        var note = remove ? GitHubMcp.Remove(root) : GitHubMcp.Apply(root, readOnly, out _);
         return Commit(configPath, root, original, existed, lenient, note);
     }
 

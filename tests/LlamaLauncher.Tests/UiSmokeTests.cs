@@ -92,6 +92,8 @@ public class UiSmokeTests(ITestOutputHelper output)
         Assert.Contains(texts, t => t.StartsWith("Recommended: a fine-grained token", StringComparison.Ordinal));
         Assert.Contains(texts, t => t.Contains("repo scope", StringComparison.Ordinal));
         Assert.Contains(texts, t => t.StartsWith("3. Choose where", StringComparison.Ordinal));
+        Assert.Contains(texts, t => t == "Read-only GitHub access");
+        Assert.True(vm.GitHubReadOnly);                                           // on by default
 
         Assert.False(vm.AddGitHubAuthCommand.CanExecute(null));                  // no token, no tool
         vm.GitHubToken = "ghp_" + new string('a', 36);

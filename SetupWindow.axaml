@@ -432,9 +432,20 @@
                         <CheckBox Content="OpenCode (the opencode.json path above must be set)" IsChecked="{Binding GitHubOpenCode, Mode=TwoWay}"/>
                         <CheckBox Content="Claude Code (added for your user account with the claude command)" IsChecked="{Binding GitHubClaude, Mode=TwoWay}"/>
 
+                        <Border Classes="trow" Margin="0,8,0,0">
+                            <DockPanel>
+                                <ToggleSwitch DockPanel.Dock="Right" IsChecked="{Binding GitHubReadOnly, Mode=TwoWay}"/>
+                                <StackPanel>
+                                    <TextBlock Text="Read-only GitHub access"/>
+                                    <TextBlock Classes="note" TextWrapping="Wrap"
+                                               Text="On: the agents can read issues, pull requests and code but cannot push, merge, comment or edit anything on GitHub. Off: they can also make changes, as far as the token allows. Applied to the ticked tools when you press Add / update."/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,10,0,2">
-                            <Button Classes="primary" Content="Add authentication" Command="{Binding AddGitHubAuthCommand}"
-                                    ToolTip.Tip="Checks the token with GitHub, saves it in your user environment, and adds the GitHub server to each tool you ticked."/>
+                            <Button Classes="primary" Content="Add / update" Command="{Binding AddGitHubAuthCommand}"
+                                    ToolTip.Tip="Checks the token with GitHub, saves it in your user environment, and adds the GitHub server to each tool you ticked with the read-only setting above. With the token box empty, uses the token already stored."/>
                             <Button Content="Check token" Command="{Binding CheckGitHubTokenCommand}"
                                     ToolTip.Tip="Asks GitHub who the token belongs to and which scopes it has. Changes nothing."/>
                             <Button Content="Remove from ticked tools" Command="{Binding RemoveGitHubAuthCommand}"

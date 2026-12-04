@@ -22,15 +22,26 @@ internal static class GitHubMcp
     /// <summary>The same header in Claude Code's placeholder syntax.</summary>
     public static string ClaudeBearerReference => "Bearer ${" + EnvVar + "}";
 
+    /// <summary>
+    /// Header that makes GitHub's remote MCP server offer only its read tools (no pushing, no
+    /// creating or merging pull requests, no editing issues). Absent means read and write.
+    /// </summary>
+    public const string ReadOnlyHeader = "X-MCP-Readonly";
+
+    /// <summary>The older local server (<c>@modelcontextprotocol/server-github</c>) reads this instead.</summary>
+    public const string ReadOnlyEnvVar = "GITHUB_READ_ONLY";
+
     public static McpServerDefinition Definition => McpCatalog.All.First(d => d.Id == Id);
 
     /// <summary>
     /// Makes sure the file has an enabled GitHub server that reads its token from the environment.
     /// A missing entry is added from the catalog; an existing one (found by key or by URL) is kept and
-    /// only its credential is pointed at the reference. Nothing else in the entry is changed.
+    /// only its credential and read-only setting are changed. Nothing else in the entry is touched.
     /// </summary>
+    /// <param name="readOnly">True: the server offers read tools only. False: read and write.
+    /// Null: the entry's read-only setting is left as it is.</param>
     /// <returns>A short description of what changed, safe to show (never contains a token).</returns>
-    public static string Apply(JsonObject root, out bool replacedLiteralSecret)
+    public static string Apply(JsonObject root, bool? readOnly, out bool replacedLiteralSecret)
     {
         replacedLiteralSecret = false;
         var def = Definition;
@@ -50,6 +61,8 @@ internal static class GitHubMcp
             var headers = entry["headers"] as JsonObject ?? new JsonObject();
             if (SetCredential(headers, "Authorization", BearerReference, ref replacedLiteralSecret))
                 changed.Add("Authorization header now reads the token from " + EnvVar);
+            if (readOnly is { } ro && SetReadOnly(headers, ReadOnlyHeader, ro))
+                changed.Add(ReadOnlyNote(ro));
             entry["headers"] = headers;
             if (entry["oauth"] is null) entry["oauth"] = false;
         }
@@ -59,13 +72,36 @@ internal static class GitHubMcp
             var env = entry["environment"] as JsonObject ?? new JsonObject();
             if (SetCredential(env, EnvVar, Reference, ref replacedLiteralSecret))
                 changed.Add("environment now reads the token from " + EnvVar);
+            if (readOnly is { } ro && SetReadOnly(env, ReadOnlyEnvVar, ro))
+                changed.Add(ReadOnlyNote(ro));
             entry["environment"] = env;
         }
 
         if (replacedLiteralSecret)
             changed.Add("a hard-coded token in this entry was replaced (it is still in any backup copy: delete those)");
 
-        return changed.Count == 0 ? "GitHub server already set up" : "GitHub server set up: " + string.Join("; ", changed);
+        return changed.Count == 0
+            ? "GitHub server already set up" + (readOnly is { } mode ? " (" + (mode ? "read-only" : "read and write") + ")" : "")
+            : "GitHub server set up: " + string.Join("; ", changed);
+    }
+
+    /// <summary>What the read-only switch now does, for result messages.</summary>
+    public static string ReadOnlyNote(bool readOnly)
+        => readOnly ? "read-only (agents can read GitHub but not change it)" : "read and write";
+
+    /// <summary>Adds or removes the read-only flag; true when something changed.</summary>
+    private static bool SetReadOnly(JsonObject bag, string key, bool readOnly)
+    {
+        var current = bag[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        if (readOnly)
+        {
+            if (string.Equals(current, "true", StringComparison.OrdinalIgnoreCase)) return false;
+            bag[key] = "true";
+            return true;
+        }
+        if (!bag.ContainsKey(key)) return false;
+        bag.Remove(key);
+        return true;
     }
 
     /// <summary>

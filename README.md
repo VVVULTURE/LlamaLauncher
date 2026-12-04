@@ -373,8 +373,10 @@ config layouts, limitations and troubleshooting.
 
 **⚙ Setup → Add GitHub authentication** connects Kilo, OpenCode and/or Claude Code to GitHub's official MCP
 server: create a token on GitHub (the card says which kind and opens the page), paste it, tick the tools, and
-press **Add authentication**. The token is kept in your user environment variable
-`GITHUB_PERSONAL_ACCESS_TOKEN`; the tools' configs only reference it. See [GITHUB_AUTH.md](GITHUB_AUTH.md).
+press **Add / update**. The token is kept in your user environment variable
+`GITHUB_PERSONAL_ACCESS_TOKEN`; the tools' configs only reference it. **Read-only GitHub access** (on by
+default) lets the agents read issues, pull requests and code without being able to change anything.
+See [GITHUB_AUTH.md](GITHUB_AUTH.md).
 
 ## Packaging & releases
 

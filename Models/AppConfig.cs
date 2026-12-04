@@ -89,6 +89,12 @@ public sealed class AppConfig
     public bool GitHubAuthOpenCode { get; set; }
     public bool GitHubAuthClaudeCode { get; set; }
 
+    /// <summary>
+    /// When true (the default), the GitHub server is set up read-only: the agents can read issues,
+    /// pull requests and code but cannot push, merge or edit anything on GitHub.
+    /// </summary>
+    public bool GitHubReadOnly { get; set; } = true;
+
     /// <summary>When true, the app asks GitHub for a newer release each time it starts.</summary>
     public bool CheckForUpdatesOnStartup { get; set; } = true;
 

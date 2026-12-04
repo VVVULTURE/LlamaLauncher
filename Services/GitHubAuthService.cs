@@ -164,12 +164,21 @@ public sealed class GitHubAuthService
     /// <summary>
     /// Checks the token with GitHub, stores it in the environment variable, and points each chosen tool at it.
     /// Nothing is changed when the token is malformed or GitHub rejects it.
+    /// <para>
+    /// A blank <paramref name="token"/> reuses the token already stored in the variable, so a tool can be
+    /// added or the read-only setting changed without pasting the token again.
+    /// </para>
     /// </summary>
+    /// <param name="readOnly">True: GitHub's server offers its read tools only, so the agents can read
+    /// issues, pull requests and code but cannot push, merge, or edit anything.</param>
     public async Task<Report> AddAsync(string token, IReadOnlySet<Tool> targets, string? kiloPath,
-                                       string? openCodePath, bool verifyWithGitHub = true,
+                                       string? openCodePath, bool readOnly = false, bool verifyWithGitHub = true,
                                        CancellationToken ct = default)
     {
         var lines = new List<string>();
+        var storedToken = _env.Get(EnvVar);
+        var useStored = string.IsNullOrWhiteSpace(token) && !string.IsNullOrEmpty(storedToken);
+        if (useStored) token = storedToken!;
         if (FormatProblem(token) is { } problem) return new Report(false, [problem]);
         if (targets.Count == 0) return new Report(false, ["Choose at least one tool to add GitHub authentication to."]);
         token = token.Trim();
@@ -182,21 +191,28 @@ public sealed class GitHubAuthService
             lines.Add(check.Message + (check.Reachable ? "" : " Continuing without that check."));
         }
 
-        var previous = _env.Get(EnvVar);
-        if (_env.Set(EnvVar, token) is { } failure)
-            return new Report(false, [..lines, $"Could not store the token in {EnvVar}: {failure} Nothing was changed."]);
+        if (useStored)
+        {
+            lines.Add($"Using the token already stored in {EnvVar}.");
+        }
+        else
+        {
+            if (_env.Set(EnvVar, token) is { } failure)
+                return new Report(false, [..lines, $"Could not store the token in {EnvVar}: {failure} Nothing was changed."]);
 
-        lines.Add(_env.CanPersist
-            ? (string.IsNullOrEmpty(previous)
-                ? $"Token saved in your user environment variable {EnvVar}."
-                : $"Token saved in {EnvVar} (replaced the value that was there).")
-            : $"Token set for this session only. On this system, also add {EnvVar} to your shell profile.");
+            lines.Add(_env.CanPersist
+                ? (string.IsNullOrEmpty(storedToken)
+                    ? $"Token saved in your user environment variable {EnvVar}."
+                    : $"Token saved in {EnvVar} (replaced the value that was there).")
+                : $"Token set for this session only. On this system, also add {EnvVar} to your shell profile.");
+        }
+        lines.Add("GitHub access: " + GitHubMcp.ReadOnlyNote(readOnly) + ".");
 
         var ok = true;
         var succeeded = new HashSet<Tool>();
         foreach (var tool in targets.OrderBy(t => t))
         {
-            var (toolOk, message) = ApplyTo(tool, kiloPath, openCodePath);
+            var (toolOk, message) = ApplyTo(tool, kiloPath, openCodePath, readOnly);
             ok &= toolOk;
             if (toolOk) succeeded.Add(tool);
             lines.Add(message);
@@ -228,22 +244,22 @@ public sealed class GitHubAuthService
         return new Report(ok, lines) { Succeeded = succeeded };
     }
 
-    private (bool Ok, string Message) ApplyTo(Tool tool, string? kiloPath, string? openCodePath)
+    private (bool Ok, string Message) ApplyTo(Tool tool, string? kiloPath, string? openCodePath, bool readOnly)
     {
         switch (tool)
         {
             case Tool.Kilo:
             {
-                var r = _kilo.ApplyGitHubAuth(kiloPath ?? "");
+                var r = _kilo.ApplyGitHubAuth(kiloPath ?? "", readOnly);
                 return (r.Ok, "Kilo: " + r.Message);
             }
             case Tool.OpenCode:
             {
-                var r = _opencode.ApplyGitHubAuth(openCodePath ?? "");
+                var r = _opencode.ApplyGitHubAuth(openCodePath ?? "", readOnly);
                 return (r.Ok, "OpenCode: " + r.Message);
             }
             default:
-                return ApplyToClaude();
+                return ApplyToClaude(readOnly);
         }
     }
 
@@ -268,19 +284,21 @@ public sealed class GitHubAuthService
 
     // ---- Claude Code -------------------------------------------------------------------
 
-    private (bool Ok, string Message) ApplyToClaude()
+    private (bool Ok, string Message) ApplyToClaude(bool readOnly)
     {
         if (!_claude.IsInstalled)
             return (false, "Claude Code: the claude program was not found (a native claude.exe is needed), so nothing was added.");
 
         var def = GitHubMcp.Definition;
         var headers = new Dictionary<string, string> { ["Authorization"] = GitHubMcp.ClaudeBearerReference };
+        if (readOnly) headers[GitHubMcp.ReadOnlyHeader] = "true";
+        var mode = GitHubMcp.ReadOnlyNote(readOnly);
         var existing = _claude.GetMcp(GitHubMcp.Id);
 
         if (!existing.Exists)
         {
             var added = _claude.AddHttpMcp(GitHubMcp.Id, def.Url, headers);
-            return (added.Ok, "Claude Code: " + added.Message + ".");
+            return (added.Ok, "Claude Code: " + added.Message + (added.Ok ? ", " + mode : "") + ".");
         }
 
         var isUser = existing.Scope.Contains("User", StringComparison.OrdinalIgnoreCase);
@@ -288,14 +306,18 @@ public sealed class GitHubAuthService
         if (!isUser || !isGitHub)
             return (false, $"Claude Code: a different \"github\" server is already defined ({(existing.Scope.Length > 0 ? existing.Scope : "unknown scope")}); it was not changed.");
 
-        if (existing.Authorization == GitHubMcp.ClaudeBearerReference)
-            return (true, "Claude Code: GitHub server already set up.");
+        var sameCredential = existing.Authorization == GitHubMcp.ClaudeBearerReference;
+        var sameMode = readOnly == string.Equals(existing.ReadOnly, "true", StringComparison.OrdinalIgnoreCase);
+        if (sameCredential && sameMode)
+            return (true, $"Claude Code: GitHub server already set up ({mode}).");
 
-        // Same GitHub server, different credential: re-add it with the reference.
+        // Same GitHub server, different credential or read-only setting: Claude Code has no
+        // "edit", so it is removed and added again with the reference and the chosen setting.
         var removed = _claude.RemoveMcp(GitHubMcp.Id);
         if (!removed.Ok) return (false, "Claude Code: " + removed.Message);
         var re = _claude.AddHttpMcp(GitHubMcp.Id, def.Url, headers);
-        return (re.Ok, "Claude Code: " + (re.Ok ? "GitHub server updated to read the token from " + EnvVar + "." : re.Message));
+        var what = sameCredential ? "switched to " + mode : "updated to read the token from " + EnvVar + ", " + mode;
+        return (re.Ok, "Claude Code: " + (re.Ok ? "GitHub server " + what + "." : re.Message));
     }
 
     private (bool Ok, string Message) RemoveFromClaude()

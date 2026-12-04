@@ -116,12 +116,14 @@ public sealed class OpenCodeSyncService
     /// Makes sure opencode.json has an enabled GitHub MCP server that reads its token from the
     /// GITHUB_PERSONAL_ACCESS_TOKEN environment variable. The token itself is never written.
     /// </summary>
-    public EditResult ApplyGitHubAuth(string openCodePath) => EditGitHub(openCodePath, remove: false);
+    /// <param name="readOnly">True: GitHub's server offers its read tools only. False: read and write.
+    /// Null: an existing entry's read-only setting is left as it is.</param>
+    public EditResult ApplyGitHubAuth(string openCodePath, bool? readOnly = null) => EditGitHub(openCodePath, remove: false, readOnly);
 
     /// <summary>Removes the GitHub server entry, if it is exactly the one this app writes.</summary>
-    public EditResult RemoveGitHubAuth(string openCodePath) => EditGitHub(openCodePath, remove: true);
+    public EditResult RemoveGitHubAuth(string openCodePath) => EditGitHub(openCodePath, remove: true, readOnly: null);
 
-    private static EditResult EditGitHub(string openCodePath, bool remove)
+    private static EditResult EditGitHub(string openCodePath, bool remove, bool? readOnly)
     {
         if (string.IsNullOrWhiteSpace(openCodePath))
             return new EditResult(false, false, "OpenCode path not set; skipped.");
@@ -133,7 +135,7 @@ public sealed class OpenCodeSyncService
             return new EditResult(true, false, "No opencode.json yet, so there is no GitHub server to remove.");
 
         var original = rootObj.DeepClone();
-        var note = remove ? GitHubMcp.Remove(rootObj) : GitHubMcp.Apply(rootObj, out _);
+        var note = remove ? GitHubMcp.Remove(rootObj) : GitHubMcp.Apply(rootObj, readOnly, out _);
         if (existed && JsonNode.DeepEquals(original, rootObj))
             return new EditResult(true, false, note + " (opencode.json already up to date).");
 

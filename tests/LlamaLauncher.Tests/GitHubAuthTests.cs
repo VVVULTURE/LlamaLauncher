@@ -72,7 +72,8 @@ public sealed class FakeClaudeCli(bool installed = true) : ClaudeCli(installed ?
     public override Outcome AddHttpMcp(string name, string url, IReadOnlyDictionary<string, string> headers)
     {
         Calls.Add("add " + name);
-        Servers[name] = new McpEntry(true, "User config (available in all your projects)", "http", url, headers["Authorization"]);
+        Servers[name] = new McpEntry(true, "User config (available in all your projects)", "http", url, headers["Authorization"],
+                                     headers.TryGetValue(GitHubMcp.ReadOnlyHeader, out var ro) ? ro : "");
         return new Outcome(true, "added to Claude Code (user scope)");
     }
 

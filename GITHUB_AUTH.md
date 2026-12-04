@@ -3,7 +3,7 @@
 **⚙ Setup → Add GitHub authentication** gives Kilo, OpenCode and/or Claude Code access to your GitHub
 issues, pull requests and repositories through GitHub's official MCP server
 (`https://api.githubcopilot.com/mcp/`). You create a token on GitHub, paste it once, tick the tools you
-want, and press **Add authentication**.
+want, choose whether access is read-only, and press **Add / update**.
 
 ## Which token
 
@@ -15,7 +15,7 @@ want, and press **Add authentication**.
 
 LlamaLauncher cannot create a token for you: GitHub only issues tokens to a signed-in browser session.
 
-## What happens when you press *Add authentication*
+## What happens when you press *Add / update*
 
 1. The token is checked for plausible format, then GitHub is asked who it belongs to (`GET /user`). A
    rejected token stops everything: nothing is changed. If GitHub cannot be reached, it carries on and says so.
@@ -41,6 +41,14 @@ the `{env:ghp_…}` mistake), it is replaced and the message says that any backu
 A `github` entry that is a different kind of server, or defined at another Claude Code scope, is
 left alone and reported.
 
+**Read-only GitHub access** (on by default). GitHub's MCP server then offers only its read tools: the agents
+can read issues, pull requests, code and Actions runs, but cannot push, merge, comment, or create or edit
+anything. It is sent as the `X-MCP-Readonly: true` header (Kilo, OpenCode and Claude Code), or as
+`GITHUB_READ_ONLY` for the older local `server-github` entry. Turn it off when the agents should make changes;
+the token's own permissions still apply either way. To switch an existing setup, change the switch, leave the
+token box empty (the stored token is reused), and press **Add / update**. For Claude Code the server is removed
+and added again, because `claude mcp` has no edit command.
+
 **Agent tools tick.** Loading a model (or *Apply tools*) turns on exactly the MCP servers ticked under
 **Agent tools** on the main window and switches the rest off in Kilo and OpenCode. So when the GitHub server is
 added to Kilo or OpenCode, the card also ticks **GitHub (issues, PRs, repos)** there; otherwise the next load
@@ -63,6 +71,8 @@ longer log in. The token stays valid on GitHub until you revoke it there.
 | Per-user environment variable persists for new processes and can be deleted (throw-away name) | Verified (real Windows) |
 | Config rewriting: add, repoint a pasted token, idempotence, `servers` layout, remove, backups, bad input, Kilo rejection | Verified (automated) |
 | Token flow: format, 401, unreachable, storage failure, replacement, scopes warning, each tool alone, remove | Verified (automated, fake GitHub API) |
+| Read-only switch: header added and removed in Kilo/OpenCode, Claude Code re-added on a switch, stored token reused | Verified (automated) |
+| The real GitHub server honouring `X-MCP-Readonly` | **Not tested here** (documented by GitHub) |
 | The card renders, buttons enable only with a token and a tool, the add flow clears the token and keeps it out of the log | Verified (automated, headless UI) |
 | Against the real api.github.com with a real token | **Not tested** (no token was available to the tests) |
 | Real Claude Code `add`/`get` of the actual GitHub URL | Done once by hand on the user's machine, not an automated test |

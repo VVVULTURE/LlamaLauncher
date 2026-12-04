@@ -17,7 +17,11 @@ public sealed partial class MainViewModel
     private GitHubAuthService GitHub => _github ??= new GitHubAuthService(kilo: _kilo, opencode: _openCode);
 
     /// <summary>Lets tests supply a service that does not touch the real environment or network.</summary>
-    internal void UseGitHubService(GitHubAuthService service) => _github = service;
+    internal void UseGitHubService(GitHubAuthService service)
+    {
+        _github = service;
+        RefreshGitHubStatus();
+    }
 
     public RelayCommand OpenClassicTokenPageCommand { get; private set; } = null!;
     public RelayCommand OpenFineGrainedTokenPageCommand { get; private set; } = null!;
@@ -32,7 +36,7 @@ public sealed partial class MainViewModel
         OpenFineGrainedTokenPageCommand = new RelayCommand(_ => OpenUrl(FineGrainedTokenPage));
         CheckGitHubTokenCommand = new RelayCommand(_ => _ = CheckGitHubTokenAsync(), _ => CanUseGitHubToken());
         AddGitHubAuthCommand = new RelayCommand(_ => _ = AddGitHubAuthAsync(),
-                                                _ => CanUseGitHubToken() && GitHubTargets().Count > 0);
+                                                _ => CanAddGitHubAuth() && GitHubTargets().Count > 0);
         RemoveGitHubAuthCommand = new RelayCommand(_ => _ = RemoveGitHubAuthAsync(),
                                                    _ => !GitHubBusy && GitHubTargets().Count > 0);
         DeleteGitHubTokenCommand = new RelayCommand(_ => _ = DeleteGitHubTokenAsync(), _ => !GitHubBusy);
@@ -57,6 +61,12 @@ public sealed partial class MainViewModel
     private bool _gitHubClaude;
     public bool GitHubClaude { get => _gitHubClaude; set { if (SetProperty(ref _gitHubClaude, value)) RaiseGitHubCommands(); } }
 
+    private bool _gitHubReadOnly = true;
+    /// <summary>Read-only GitHub access: the agents can read but not push, merge or edit. Applied by Add / update.</summary>
+    public bool GitHubReadOnly { get => _gitHubReadOnly; set => SetProperty(ref _gitHubReadOnly, value); }
+
+    private bool _hasStoredGitHubToken;
+
     private bool _gitHubBusy;
     public bool GitHubBusy { get => _gitHubBusy; private set { if (SetProperty(ref _gitHubBusy, value)) RaiseGitHubCommands(); } }
 
@@ -73,6 +83,7 @@ public sealed partial class MainViewModel
         GitHubKilo = _config.GitHubAuthKilo;
         GitHubOpenCode = _config.GitHubAuthOpenCode;
         GitHubClaude = _config.GitHubAuthClaudeCode;
+        GitHubReadOnly = _config.GitHubReadOnly;
         RefreshGitHubStatus();
     }
 
@@ -81,12 +92,15 @@ public sealed partial class MainViewModel
         _config.GitHubAuthKilo = GitHubKilo;
         _config.GitHubAuthOpenCode = GitHubOpenCode;
         _config.GitHubAuthClaudeCode = GitHubClaude;
+        _config.GitHubReadOnly = GitHubReadOnly;
     }
 
     private void RefreshGitHubStatus()
     {
-        var stored = GitHub.HasStoredToken
-            ? $"A GitHub token is stored in your {GitHubAuthService.EnvVar} variable."
+        _hasStoredGitHubToken = GitHub.HasStoredToken;
+        var stored = _hasStoredGitHubToken
+            ? $"A GitHub token is stored in your {GitHubAuthService.EnvVar} variable. To add another tool or change " +
+              "read-only, leave the box empty and press Add / update."
             : "No GitHub token is stored yet.";
         var claude = GitHub.ClaudeInstalled
             ? ""
@@ -95,9 +109,13 @@ public sealed partial class MainViewModel
             ? ""
             : $" On this system the variable cannot be saved for you; add {GitHubAuthService.EnvVar} to your shell profile too.";
         GitHubStatus = stored + claude + persist;
+        RaiseGitHubCommands();
     }
 
     private bool CanUseGitHubToken() => !GitHubBusy && !string.IsNullOrWhiteSpace(GitHubToken);
+
+    /// <summary>A pasted token, or (with the box empty) the one already stored.</summary>
+    private bool CanAddGitHubAuth() => !GitHubBusy && (!string.IsNullOrWhiteSpace(GitHubToken) || _hasStoredGitHubToken);
 
     private void RaiseGitHubCommands()
     {
@@ -137,7 +155,7 @@ public sealed partial class MainViewModel
         GitHubResult = "Working…";
         try
         {
-            var report = await GitHub.AddAsync(GitHubToken, GitHubTargets(), KiloPath, OpenCodePath);
+            var report = await GitHub.AddAsync(GitHubToken, GitHubTargets(), KiloPath, OpenCodePath, GitHubReadOnly);
             Show(report, KeepGitHubToolTicked(report.Succeeded));
             if (report.Ok) GitHubToken = string.Empty; // the secret no longer needs to sit in the text box
         }
