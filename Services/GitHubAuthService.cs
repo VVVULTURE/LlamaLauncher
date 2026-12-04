@@ -59,7 +59,11 @@ public sealed class GitHubAuthService
                                     string Kind, IReadOnlyList<string> Scopes);
 
     /// <summary>One line per step, safe to show.</summary>
-    public sealed record Report(bool Ok, IReadOnlyList<string> Lines);
+    public sealed record Report(bool Ok, IReadOnlyList<string> Lines)
+    {
+        /// <summary>The tools whose add or remove step worked.</summary>
+        public IReadOnlySet<Tool> Succeeded { get; init; } = new HashSet<Tool>();
+    }
 
     private readonly IUserEnvironment _env;
     private readonly KiloSyncService _kilo;
@@ -189,15 +193,17 @@ public sealed class GitHubAuthService
             : $"Token set for this session only. On this system, also add {EnvVar} to your shell profile.");
 
         var ok = true;
+        var succeeded = new HashSet<Tool>();
         foreach (var tool in targets.OrderBy(t => t))
         {
             var (toolOk, message) = ApplyTo(tool, kiloPath, openCodePath);
             ok &= toolOk;
+            if (toolOk) succeeded.Add(tool);
             lines.Add(message);
         }
 
         lines.Add("Restart the tools you chose, and any terminal opened earlier, so they pick up the variable.");
-        return new Report(ok, lines);
+        return new Report(ok, lines) { Succeeded = succeeded };
     }
 
     /// <summary>Removes the GitHub server from the chosen tools and, optionally, the stored token.</summary>
@@ -205,10 +211,12 @@ public sealed class GitHubAuthService
     {
         var lines = new List<string>();
         var ok = true;
+        var succeeded = new HashSet<Tool>();
         foreach (var tool in targets.OrderBy(t => t))
         {
             var (toolOk, message) = RemoveFrom(tool, kiloPath, openCodePath);
             ok &= toolOk;
+            if (toolOk) succeeded.Add(tool);
             lines.Add(message);
         }
 
@@ -217,7 +225,7 @@ public sealed class GitHubAuthService
             if (_env.Set(EnvVar, null) is { } failure) { ok = false; lines.Add($"Could not remove {EnvVar}: {failure}"); }
             else lines.Add($"{EnvVar} removed from your user environment.");
         }
-        return new Report(ok, lines);
+        return new Report(ok, lines) { Succeeded = succeeded };
     }
 
     private (bool Ok, string Message) ApplyTo(Tool tool, string? kiloPath, string? openCodePath)

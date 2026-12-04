@@ -884,6 +884,16 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             PersistSettings();
+            // Same preview and confirmation as OpenCode's "Apply tools" (this can switch on YOLO-DANGEROUS).
+            var proceed = ConfirmConfigSync is null ||
+                          await ConfirmConfigSync(KiloPath, "Kilo (agent tools and permissions only, model unchanged)\n" +
+                                                            DescribeKiloFeatures());
+            if (!proceed)
+            {
+                AppendLog("Kilo: update skipped (declined).");
+                return;
+            }
+
             var path = KiloPath;
             var features = BuildKiloFeatures();
             var result = await Task.Run(() => _kilo.ApplyFeatures(path, features));

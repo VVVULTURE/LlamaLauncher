@@ -89,6 +89,7 @@ public class UiSmokeTests(ITestOutputHelper output)
 
         var texts = All<TextBlock>(win).Select(t => t.Text ?? "").ToList();
         Assert.Contains(texts, t => t == "Add GitHub authentication");
+        Assert.Contains(texts, t => t.StartsWith("Recommended: a fine-grained token", StringComparison.Ordinal));
         Assert.Contains(texts, t => t.Contains("repo scope", StringComparison.Ordinal));
         Assert.Contains(texts, t => t.StartsWith("3. Choose where", StringComparison.Ordinal));
 

@@ -33,9 +33,9 @@ public sealed partial class MainViewModel
         CheckGitHubTokenCommand = new RelayCommand(_ => _ = CheckGitHubTokenAsync(), _ => CanUseGitHubToken());
         AddGitHubAuthCommand = new RelayCommand(_ => _ = AddGitHubAuthAsync(),
                                                 _ => CanUseGitHubToken() && GitHubTargets().Count > 0);
-        RemoveGitHubAuthCommand = new RelayCommand(_ => RemoveGitHubAuth(),
+        RemoveGitHubAuthCommand = new RelayCommand(_ => _ = RemoveGitHubAuthAsync(),
                                                    _ => !GitHubBusy && GitHubTargets().Count > 0);
-        DeleteGitHubTokenCommand = new RelayCommand(_ => DeleteGitHubToken(), _ => !GitHubBusy);
+        DeleteGitHubTokenCommand = new RelayCommand(_ => _ = DeleteGitHubTokenAsync(), _ => !GitHubBusy);
     }
 
     // ---- State ---------------------------------------------------------------------------
@@ -138,8 +138,13 @@ public sealed partial class MainViewModel
         try
         {
             var report = await GitHub.AddAsync(GitHubToken, GitHubTargets(), KiloPath, OpenCodePath);
-            Show(report);
+            Show(report, KeepGitHubToolTicked(report.Succeeded));
             if (report.Ok) GitHubToken = string.Empty; // the secret no longer needs to sit in the text box
+        }
+        catch (Exception ex)
+        {
+            // Fire-and-forget from the command: an escaping exception would be lost or end the process.
+            GitHubResult = "Adding GitHub authentication failed: " + SecretMask.Mask(ex.Message);
         }
         finally
         {
@@ -148,20 +153,121 @@ public sealed partial class MainViewModel
         }
     }
 
-    private void RemoveGitHubAuth()
+    /// <summary>
+    /// Removing runs kilo config check and the claude CLI (each can take many seconds), so it is
+    /// kept off the UI thread.
+    /// </summary>
+    private async Task RemoveGitHubAuthAsync()
     {
-        Show(GitHub.Remove(GitHubTargets(), KiloPath, OpenCodePath, deleteToken: false));
+        var targets = GitHubTargets();
+        var kiloPath = KiloPath;
+        var openCodePath = OpenCodePath;
+        GitHubBusy = true;
+        GitHubResult = "Working…";
+        try
+        {
+            var report = await Task.Run(() => GitHub.Remove(targets, kiloPath, openCodePath, deleteToken: false));
+            Show(report, UntickGitHubToolIfUnused(report.Succeeded));
+        }
+        catch (Exception ex)
+        {
+            GitHubResult = "Removing GitHub authentication failed: " + SecretMask.Mask(ex.Message);
+        }
+        finally
+        {
+            GitHubBusy = false;
+            RefreshGitHubStatus();
+        }
     }
 
-    private void DeleteGitHubToken()
+    private async Task DeleteGitHubTokenAsync()
     {
-        Show(GitHub.Remove(new HashSet<GitHubAuthService.Tool>(), KiloPath, OpenCodePath, deleteToken: true));
-        RefreshGitHubStatus();
+        try
+        {
+            if (ConfirmAction is not null &&
+                !await ConfirmAction("Delete the stored GitHub token?",
+                    $"This deletes the {GitHubAuthService.EnvVar} environment variable. Kilo, OpenCode and " +
+                    "Claude Code will no longer be able to sign in to GitHub until you add a token again. " +
+                    "The token itself stays valid on GitHub; revoke it there if you no longer need it.",
+                    "Delete token"))
+                return;
+
+            GitHubBusy = true;
+            GitHubResult = "Working…";
+            var kiloPath = KiloPath;
+            var openCodePath = OpenCodePath;
+            // Changing a user environment variable broadcasts a settings change on Windows, which can stall.
+            var report = await Task.Run(() => GitHub.Remove(new HashSet<GitHubAuthService.Tool>(),
+                                                            kiloPath, openCodePath, deleteToken: true));
+            Show(report);
+        }
+        catch (Exception ex)
+        {
+            GitHubResult = "Deleting the token failed: " + SecretMask.Mask(ex.Message);
+        }
+        finally
+        {
+            GitHubBusy = false;
+            RefreshGitHubStatus();
+        }
     }
 
-    private void Show(GitHubAuthService.Report report)
+    // ---- Agent tools tick ---------------------------------------------------------------
+
+    private McpOption? GitHubToolOption => McpServers.FirstOrDefault(
+        o => string.Equals(o.Id, GitHubMcp.Id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Loading a model (and "Apply tools") enables exactly the MCP servers ticked under Agent tools
+    /// and disables the rest in opencode.json and the Kilo config. Without this, the GitHub server
+    /// added here would be switched off again on the next load. Saved with the other settings.
+    /// </summary>
+    internal string? KeepGitHubToolTicked(IReadOnlySet<GitHubAuthService.Tool> succeeded)
     {
-        GitHubResult = string.Join(Environment.NewLine, report.Lines);
-        foreach (var line in report.Lines) AppendLog("GitHub: " + line);
+        if (!succeeded.Contains(GitHubAuthService.Tool.Kilo) && !succeeded.Contains(GitHubAuthService.Tool.OpenCode))
+            return null;
+        if (GitHubToolOption is not { IsEnabled: false } option)
+            return null;
+
+        option.IsEnabled = true;
+        return "Agent tools: GitHub is now ticked, so loading a model keeps the server on. " +
+               "It applies to both Kilo and OpenCode when they sync; untick it there to turn GitHub off.";
+    }
+
+    /// <summary>
+    /// After a remove, unticks GitHub under Agent tools when no synced file-based tool still uses it,
+    /// so the next load does not add it straight back. Otherwise explains why it stays ticked.
+    /// </summary>
+    internal string? UntickGitHubToolIfUnused(IReadOnlySet<GitHubAuthService.Tool> removed)
+    {
+        if (GitHubToolOption is not { IsEnabled: true } option)
+            return null;
+
+        var removedFromFiles = removed.Where(t => t != GitHubAuthService.Tool.ClaudeCode).ToList();
+        if (removedFromFiles.Count == 0)
+            return null;
+
+        var stillUsing = new List<string>();
+        if (!string.IsNullOrWhiteSpace(KiloPath) && !removed.Contains(GitHubAuthService.Tool.Kilo))
+            stillUsing.Add("Kilo");
+        if (!string.IsNullOrWhiteSpace(OpenCodePath) && !removed.Contains(GitHubAuthService.Tool.OpenCode))
+            stillUsing.Add("OpenCode");
+
+        if (stillUsing.Count == 0)
+        {
+            option.IsEnabled = false;
+            return "Agent tools: GitHub is now unticked, so loading a model will not add it back.";
+        }
+
+        return $"Agent tools: GitHub is still ticked because {string.Join(" and ", stillUsing)} is set up too, " +
+               $"so the next model load adds it back to {string.Join(" and ", removedFromFiles)}. " +
+               "Untick GitHub under Agent tools to turn it off everywhere.";
+    }
+
+    private void Show(GitHubAuthService.Report report, string? extraLine = null)
+    {
+        var lines = extraLine is null ? report.Lines.ToList() : report.Lines.Append(extraLine).ToList();
+        GitHubResult = string.Join(Environment.NewLine, lines);
+        foreach (var line in lines) AppendLog("GitHub: " + line);
     }
 }

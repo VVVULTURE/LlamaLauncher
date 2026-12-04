@@ -412,18 +412,18 @@
 
                         <TextBlock Classes="lbl" Margin="0,10,0,4" Text="1. Create a token on GitHub"/>
                         <TextBlock Classes="note" TextWrapping="Wrap"
-                                   Text="Recommended: a classic token with the repo scope (add read:org if you need organization access). The button opens GitHub with those scopes already ticked; scroll down and press Generate token, then copy it. A fine-grained token is also accepted by GitHub's server (not tested here): choose the repositories and allow Contents, Issues and Pull requests."/>
+                                   Text="Recommended: a fine-grained token limited to the repositories you want the agents to see. Choose those repositories, give it an expiry date, and allow Contents, Issues and Pull requests (Read-only if the agents should only look, Read and write if they should change things). Kilo or OpenCode in YOLO mode can use whatever the token allows without asking, so give it no more than you need. A classic token with the repo scope also works, but it reaches every repository your account can."/>
                         <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
-                            <Button Content="Create a classic token on GitHub" Command="{Binding OpenClassicTokenPageCommand}"
-                                    ToolTip.Tip="Opens github.com/settings/tokens/new in your browser."/>
-                            <Button Content="Create a fine-grained token" Command="{Binding OpenFineGrainedTokenPageCommand}"
+                            <Button Content="Create a fine-grained token (recommended)" Command="{Binding OpenFineGrainedTokenPageCommand}"
                                     ToolTip.Tip="Opens github.com/settings/personal-access-tokens/new in your browser."/>
+                            <Button Content="Create a classic token" Command="{Binding OpenClassicTokenPageCommand}"
+                                    ToolTip.Tip="Opens github.com/settings/tokens/new with the repo and read:org scopes ticked. These reach every repository your account can."/>
                         </StackPanel>
 
                         <TextBlock Classes="lbl" Margin="0,12,0,4" Text="2. Paste it here"/>
                         <StackPanel Classes="field">
                             <TextBox Classes="mono" PasswordChar="●" Text="{Binding GitHubToken, Mode=TwoWay}"
-                                     Watermark="ghp_… or github_pat_…"
+                                     Watermark="github_pat_… or ghp_…"
                                      ToolTip.Tip="Used once and then cleared. It is stored only in your GITHUB_PERSONAL_ACCESS_TOKEN environment variable, never in a config file."/>
                         </StackPanel>
 

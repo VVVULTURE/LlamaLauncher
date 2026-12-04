@@ -120,10 +120,11 @@ public sealed class KiloSyncService
                            out var note, out error))
             return new Result(false, false, error);
 
+        var plan = new YoloPlan();
         if (features is not null)
-            note += "; " + ApplyFeatures(root, features);
+            note += "; " + ApplyFeatures(root, features, configPath, plan);
 
-        return Commit(configPath, root, original, existed, lenient, note);
+        return Commit(configPath, root, original, existed, lenient, note, plan);
     }
 
     /// <summary>Applies only the MCP and permission selections, leaving model settings untouched.</summary>
@@ -136,8 +137,9 @@ public sealed class KiloSyncService
             return new Result(false, false, error);
         var original = root.DeepClone();
 
-        var note = ApplyFeatures(root, features);
-        return Commit(configPath, root, original, existed, lenient, note);
+        var plan = new YoloPlan();
+        var note = ApplyFeatures(root, features, configPath, plan);
+        return Commit(configPath, root, original, existed, lenient, note, plan);
     }
 
     /// <summary>
@@ -340,11 +342,22 @@ public sealed class KiloSyncService
 
     // ---- Features (MCP + permissions) --------------------------------------------------
 
-    private static string ApplyFeatures(JsonObject root, KiloFeatures features)
+    private static string ApplyFeatures(JsonObject root, KiloFeatures features, string configPath, YoloPlan plan)
     {
         var mcpNote = OpenCodeSyncService.ApplyMcp(root, features.Catalog, features.EnabledIds);
-        var permNote = ApplyPermissions(root, features.YoloDangerous, features.Permissions);
+        var permNote = ApplyPermissions(root, features.YoloDangerous, features.Permissions, configPath, plan);
         return $"{mcpNote}; {permNote}";
+    }
+
+    /// <summary>
+    /// What YOLO needs done around the write: the permission block it replaces is stashed beside
+    /// the config (the same <see cref="AgentConfigFile"/> stash OpenCode and Claude Code use), and
+    /// a stash that has been put back is deleted.
+    /// </summary>
+    internal sealed class YoloPlan
+    {
+        public JsonObject? StashToWrite;
+        public bool DeleteStashAfterSave;
     }
 
     private static JsonObject BuildYoloPermission()
@@ -356,29 +369,61 @@ public sealed class KiloSyncService
     }
 
     /// <summary>
-    /// YOLO on: replaces "permission" with an allow-everything block. YOLO off: removes the block
-    /// only when it is exactly that block, then applies the per-tool choices. A tool whose entry is
-    /// a pattern map (for example <c>"bash": { "git *": "allow" }</c>) is the user's own and is
-    /// never overwritten. Tools set to "leave as is" are not touched at all.
+    /// YOLO on: replaces "permission" with an allow-everything block, first keeping whatever was
+    /// there in a stash beside the file (when <paramref name="configPath"/> and
+    /// <paramref name="plan"/> are given). YOLO off: when "permission" is still exactly that block,
+    /// puts the stashed block back (or removes it if there was none), then applies the per-tool
+    /// choices. A tool whose entry is a pattern map (for example <c>"bash": { "git *": "allow" }</c>)
+    /// is the user's own and is never overwritten. Tools set to "leave as is" are not touched.
     /// </summary>
-    internal static string ApplyPermissions(JsonObject root, bool yolo, IReadOnlyDictionary<string, string>? granular)
+    internal static string ApplyPermissions(JsonObject root, bool yolo, IReadOnlyDictionary<string, string>? granular,
+                                            string? configPath = null, YoloPlan? plan = null)
     {
         var yoloBlock = BuildYoloPermission();
+        var current = root["permission"];
+        var isYolo = current is not null && JsonNode.DeepEquals(current, yoloBlock);
 
         if (yolo)
         {
-            var replaced = root["permission"] is JsonNode cur && !JsonNode.DeepEquals(cur, yoloBlock) &&
-                           !(cur is JsonObject { Count: 0 });
+            if (isYolo)
+                return "YOLO-DANGEROUS on (all tools allowed without asking)";
+
+            var replaced = current is not null && current is not JsonObject { Count: 0 };
+            var stashed = false;
+            if (plan is not null && configPath is not null)
+            {
+                // A newer stash always wins: it holds the policy in force right before this switch-on.
+                var stash = new JsonObject { ["hadPermission"] = current is not null };
+                if (current is not null) stash["permission"] = current.DeepClone();
+                plan.StashToWrite = stash;
+                stashed = true;
+            }
+
             root["permission"] = yoloBlock;
-            return "YOLO-DANGEROUS on (all tools allowed without asking" +
-                   (replaced ? "; your previous permission block was replaced, see the .llamalauncher.bak copy" : "") + ")";
+            if (!replaced)
+                return "YOLO-DANGEROUS on (all tools allowed without asking)";
+            return stashed
+                ? "YOLO-DANGEROUS on (all tools allowed without asking; your previous permission block was replaced, " +
+                  "saved, and comes back when YOLO is turned off)"
+                : "YOLO-DANGEROUS on (all tools allowed without asking; your previous permission block was replaced, " +
+                  "see the .llamalauncher.bak copy)";
         }
 
         var notes = new List<string>();
-        if (root["permission"] is JsonNode current && JsonNode.DeepEquals(current, yoloBlock))
+        if (isYolo)
         {
-            root.Remove("permission");
-            notes.Add("YOLO-DANGEROUS off (permission block removed)");
+            if (plan is not null) plan.DeleteStashAfterSave = true;
+            if (configPath is not null && AgentConfigFile.TryReadStash(configPath, out var saved)
+                && saved!["permission"] is JsonNode previous)
+            {
+                root["permission"] = previous.DeepClone();
+                notes.Add("YOLO-DANGEROUS off (your previous permission block restored)");
+            }
+            else
+            {
+                root.Remove("permission");
+                notes.Add("YOLO-DANGEROUS off (permission block removed)");
+            }
         }
         else
         {
@@ -476,7 +521,8 @@ public sealed class KiloSyncService
         }
     }
 
-    private Result Commit(string path, JsonObject root, JsonNode original, bool existed, bool lenient, string note)
+    private Result Commit(string path, JsonObject root, JsonNode original, bool existed, bool lenient, string note,
+                          YoloPlan? plan = null)
     {
         if (existed && JsonNode.DeepEquals(original, root))
             return new Result(true, false, note + " (Kilo config already up to date).");
@@ -506,6 +552,11 @@ public sealed class KiloSyncService
             validation = check.Ran ? "checked with kilo config check" : check.Message;
         }
 
+        // Stash first, so a permission block is never replaced without a copy.
+        if (plan?.StashToWrite is not null && AgentConfigFile.WriteStash(path, plan.StashToWrite) is { } stashError)
+            return new Result(false, false,
+                $"Could not save a copy of your permission settings ({SecretMask.Mask(stashError)}); the Kilo config was not changed.");
+
         try
         {
             string? backupNote = null;
@@ -521,6 +572,8 @@ public sealed class KiloSyncService
 
             AtomicFile.WriteAllText(path, json + Environment.NewLine,
                                     existed ? path + PrevSuffix : null);
+            if (plan?.DeleteStashAfterSave == true)
+                AgentConfigFile.DeleteStash(path);
 
             var extras = new List<string> { validation };
             if (backupNote is not null) extras.Add(backupNote);

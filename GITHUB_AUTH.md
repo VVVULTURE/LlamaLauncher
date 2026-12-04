@@ -9,8 +9,8 @@ want, and press **Add authentication**.
 
 | | |
 |---|---|
-| Recommended | **Classic personal access token** with the **`repo`** scope (add `read:org` for organization access). The *Create a classic token* button opens `github.com/settings/tokens/new` with the description and those scopes pre-filled; scroll down and press *Generate token*. This is the scope set GitHub's own MCP server documents. |
-| Also accepted | A fine-grained token (`github_pat_…`): choose the repositories and allow Contents, Issues and Pull requests. **Not tested here**, and GitHub may limit some tools for fine-grained tokens. |
+| Recommended | **Fine-grained personal access token** (`github_pat_…`) limited to the repositories the agents should see, with an expiry date. Allow **Contents**, **Issues** and **Pull requests**: *Read-only* if the agents should only look, *Read and write* if they should change things. GitHub recommends fine-grained tokens for its MCP server. With one, the server shows every tool and GitHub's API refuses the calls the token is not allowed to make. |
+| Also accepted | A **classic token** with the **`repo`** scope (add `read:org` for organization access). The *Create a classic token* button opens `github.com/settings/tokens/new` with those scopes pre-filled. It reaches **every** repository your account can, read and write, so prefer a fine-grained token. |
 | Not suitable | OAuth/app tokens (`gho_…`, `ghu_…`, `ghs_…`). The card warns about them. |
 
 LlamaLauncher cannot create a token for you: GitHub only issues tokens to a signed-in browser session.
@@ -20,6 +20,9 @@ LlamaLauncher cannot create a token for you: GitHub only issues tokens to a sign
 1. The token is checked for plausible format, then GitHub is asked who it belongs to (`GET /user`). A
    rejected token stops everything: nothing is changed. If GitHub cannot be reached, it carries on and says so.
    A classic token without `repo` gets a warning.
+
+> Kilo and OpenCode in YOLO-DANGEROUS mode run every tool, including GitHub's write tools, without asking.
+> Whatever the token allows, the agent can do. Keep the token as narrow as the job.
 2. The token is stored **once**, in the per-user environment variable `GITHUB_PERSONAL_ACCESS_TOKEN`
    (Windows: `HKCU\Environment`). If a value was already there, the message says it was replaced.
 3. Each ticked tool gets a GitHub server that only **references** that variable:
@@ -38,8 +41,16 @@ the `{env:ghp_…}` mistake), it is replaced and the message says that any backu
 A `github` entry that is a different kind of server, or defined at another Claude Code scope, is
 left alone and reported.
 
-**Remove from ticked tools** removes the entry this app wrote (an entry you customised is left in place).
-**Delete stored token** deletes the environment variable; tools still referencing it can no longer log in.
+**Agent tools tick.** Loading a model (or *Apply tools*) turns on exactly the MCP servers ticked under
+**Agent tools** on the main window and switches the rest off in Kilo and OpenCode. So when the GitHub server is
+added to Kilo or OpenCode, the card also ticks **GitHub (issues, PRs, repos)** there; otherwise the next load
+would switch it off again. The tick is shared, so a synced Kilo and OpenCode both get the server.
+
+**Remove from ticked tools** removes the entry this app wrote (an entry you customised is left in place). When
+no synced Kilo or OpenCode config still uses GitHub, the Agent tools tick is cleared too; otherwise the message
+says which tool still uses it.
+**Delete stored token** asks first, then deletes the environment variable; tools still referencing it can no
+longer log in. The token stays valid on GitHub until you revoke it there.
 **Check token** only asks GitHub; it changes nothing.
 
 ## Verification status
@@ -55,7 +66,7 @@ left alone and reported.
 | The card renders, buttons enable only with a token and a tool, the add flow clears the token and keeps it out of the log | Verified (automated, headless UI) |
 | Against the real api.github.com with a real token | **Not tested** (no token was available to the tests) |
 | Real Claude Code `add`/`get` of the actual GitHub URL | Done once by hand on the user's machine, not an automated test |
-| Fine-grained tokens | **Unverified** |
+| Fine-grained tokens | **Not tested here** end to end (GitHub documents them as supported, and recommends them) |
 | Linux / macOS | **Not tested**: the variable cannot be saved for you there (the card says to add it to your shell profile) |
 
 ## Limitations
