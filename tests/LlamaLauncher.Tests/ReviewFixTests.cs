@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Avalonia.Headless.XUnit;
 using LlamaLauncher.Services;
 using LlamaLauncher.ViewModels;
 using Xunit;
@@ -12,10 +11,10 @@ namespace LlamaLauncher.Tests;
 /// </summary>
 public class ReviewFixTests
 {
-    private const string Token = "ghp_" + "REVIEWFIXREVIEWFIXREVIEWFIXREVIEWFIX1";
+    internal const string Token = "ghp_" + "REVIEWFIXREVIEWFIXREVIEWFIXREVIEWFIX1";
 
     /// <summary>A view model whose Agent tools list holds the real catalog, all unticked.</summary>
-    private static MainViewModel VmWithCatalog(string? kiloPath = null, string? openCodePath = null)
+    internal static MainViewModel VmWithCatalog(string? kiloPath = null, string? openCodePath = null)
     {
         var vm = new MainViewModel { KiloPath = kiloPath ?? "", OpenCodePath = openCodePath ?? "" };
         vm.McpServers.Clear();
@@ -24,43 +23,14 @@ public class ReviewFixTests
         return vm;
     }
 
-    private static KiloFeatures FeaturesFrom(MainViewModel vm)
+    internal static KiloFeatures FeaturesFrom(MainViewModel vm)
         => new(McpCatalog.All,
                new HashSet<string>(vm.McpServers.Where(o => o.IsEnabled).Select(o => o.Id), StringComparer.OrdinalIgnoreCase));
 
-    private static JsonObject? GitHubEntry(string path)
+    internal static JsonObject? GitHubEntry(string path)
         => Json.Read(path)["mcp"]?["github"] as JsonObject;
 
     // ---- GitHub stays on after the next load -------------------------------------------
-
-    [AvaloniaFact]
-    public async Task AddingGitHubAuth_TicksGitHub_SoTheNextKiloSyncKeepsItEnabled()
-    {
-        using var t = new TempDir();
-        using var api = new FakeGitHubApi(_ => (200, """{"login":"octo"}""", "repo"));
-        var kilo = t.File("kilo.json");
-        var vm = VmWithCatalog(kiloPath: kilo);
-        vm.UseGitHubService(new GitHubAuthService(new FakeUserEnvironment(), new KiloSyncService(null),
-                                                  new OpenCodeSyncService(), new FakeClaudeCli(), new HttpClient(), api.Url));
-        vm.GitHubToken = Token;
-        vm.GitHubKilo = true;
-
-        vm.AddGitHubAuthCommand.Execute(null);
-        for (var i = 0; i < 100 && (vm.GitHubBusy || vm.GitHubResult is "" or "Working…"); i++)
-        {
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            await Task.Delay(50);
-        }
-
-        Assert.True(vm.McpServers.Single(o => o.Id == "github").IsEnabled, vm.GitHubResult);
-        Assert.Contains("Agent tools: GitHub is now ticked", vm.GitHubResult);
-        Assert.True(GitHubEntry(kilo)!["enabled"]!.GetValue<bool>());
-
-        // What a model load (or "Apply tools to Kilo now") writes next.
-        var r = new KiloSyncService(null).ApplyFeatures(kilo, FeaturesFrom(vm));
-        Assert.True(r.Ok, r.Message);
-        Assert.True(GitHubEntry(kilo)!["enabled"]!.GetValue<bool>());
-    }
 
     [Fact]
     public void WithoutTheTick_ALoadDisablesTheGitHubServer_WhichIsWhyTheCardTicksIt()
