@@ -356,6 +356,26 @@ What gets written, all inside `env` (every other setting in the file is kept):
 - MCP servers and LSP from the OpenCode panel are not copied to Claude Code. Add MCP
   servers there with `claude mcp add`.
 
+## Kilo (local model)
+
+The **Kilo** card in **⚙ Setup** does for the [Kilo CLI](https://kilo.ai) what the OpenCode and
+Claude Code rows do: loading a profile writes a `llama-local` provider and the model (context
+window, output limit, tool calling, optional image input) into `kilo.json`, and the MCP servers
+ticked under **Agent tools** are added or enabled. Setup also has *skip all permission prompts*
+(YOLO-DANGEROUS) and a per-tool *allow / ask / deny* list.
+
+Before writing, the config is checked by `kilo config check`; if Kilo rejects it, nothing is
+written. The first change to an existing file keeps a `.llamalauncher.bak` copy. Tested against
+Kilo CLI **7.8.40**. See [KILO_INTEGRATION.md](KILO_INTEGRATION.md) for what is verified, the
+config layouts, limitations and troubleshooting.
+
+## GitHub authentication
+
+**⚙ Setup → Add GitHub authentication** connects Kilo, OpenCode and/or Claude Code to GitHub's official MCP
+server: create a token on GitHub (the card says which kind and opens the page), paste it, tick the tools, and
+press **Add authentication**. The token is kept in your user environment variable
+`GITHUB_PERSONAL_ACCESS_TOKEN`; the tools' configs only reference it. See [GITHUB_AUTH.md](GITHUB_AUTH.md).
+
 ## Packaging & releases
 
 Building installers (Windows Inno Setup, Linux `.deb`/`.tar.gz`) and the GitHub

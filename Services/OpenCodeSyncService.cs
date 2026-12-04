@@ -107,6 +107,44 @@ public sealed class OpenCodeSyncService
         public bool DeleteStashAfterSave;
     }
 
+    /// <summary>Outcome of a GitHub server edit.</summary>
+    /// <param name="Ok">opencode.json is in the requested state (written, or already was).</param>
+    /// <param name="Changed">The file was actually modified.</param>
+    public readonly record struct EditResult(bool Ok, bool Changed, string Message);
+
+    /// <summary>
+    /// Makes sure opencode.json has an enabled GitHub MCP server that reads its token from the
+    /// GITHUB_PERSONAL_ACCESS_TOKEN environment variable. The token itself is never written.
+    /// </summary>
+    public EditResult ApplyGitHubAuth(string openCodePath) => EditGitHub(openCodePath, remove: false);
+
+    /// <summary>Removes the GitHub server entry, if it is exactly the one this app writes.</summary>
+    public EditResult RemoveGitHubAuth(string openCodePath) => EditGitHub(openCodePath, remove: true);
+
+    private static EditResult EditGitHub(string openCodePath, bool remove)
+    {
+        if (string.IsNullOrWhiteSpace(openCodePath))
+            return new EditResult(false, false, "OpenCode path not set; skipped.");
+
+        if (!AgentConfigFile.TryLoad(openCodePath, SchemaUrl, "opencode.json",
+                out var rootObj, out var existed, out var hadComments, out var error))
+            return new EditResult(false, false, SecretMask.Mask(error));
+        if (remove && !existed)
+            return new EditResult(true, false, "No opencode.json yet, so there is no GitHub server to remove.");
+
+        var original = rootObj.DeepClone();
+        var note = remove ? GitHubMcp.Remove(rootObj) : GitHubMcp.Apply(rootObj, out _);
+        if (existed && JsonNode.DeepEquals(original, rootObj))
+            return new EditResult(true, false, note + " (opencode.json already up to date).");
+
+        // Same atomic write and .llamalauncher.bak / .prev backups as every other opencode.json change.
+        if (!AgentConfigFile.TrySave(openCodePath, rootObj, "opencode.json", out var backupNote, out error))
+            return new EditResult(false, false, SecretMask.Mask(error));
+
+        return new EditResult(true, true,
+            note + backupNote + AgentConfigFile.CommentsNote(openCodePath, hadComments) + ".");
+    }
+
     // ---- Model -------------------------------------------------------------
 
     private static string ApplyModel(JsonObject rootObj, string alias, string displayName, int context,
@@ -204,7 +242,7 @@ public sealed class OpenCodeSyncService
     /// keeping any other modalities the user listed. Turning it off only edits keys that are
     /// already there, so text-only entries stay as they were.
     /// </summary>
-    private static void ApplyVision(JsonObject model, bool? vision)
+    internal static void ApplyVision(JsonObject model, bool? vision)
     {
         if (vision is null) return;
 
@@ -360,6 +398,14 @@ public sealed class OpenCodeSyncService
     }
 
     private static string ApplyMcp(JsonObject rootObj, OpenCodeFeatures features)
+        => ApplyMcp(rootObj, features.Catalog, features.EnabledIds);
+
+    /// <summary>
+    /// Shared with <see cref="KiloSyncService"/>: Kilo reads the same flat <c>mcp.&lt;name&gt;</c>
+    /// and <c>mcp.servers.&lt;name&gt;</c> layouts (verified against Kilo 7.8.40).
+    /// </summary>
+    internal static string ApplyMcp(JsonObject rootObj, IReadOnlyList<McpServerDefinition> catalog,
+                                    IReadOnlySet<string> enabledIds)
     {
         if (rootObj["mcp"] is not JsonObject mcp)
         {
@@ -373,9 +419,9 @@ public sealed class OpenCodeSyncService
         var container = isV2 ? mcp["servers"]!.AsObject() : mcp;
 
         int added = 0, enabled = 0, disabled = 0;
-        foreach (var def in features.Catalog)
+        foreach (var def in catalog)
         {
-            var want = features.EnabledIds.Contains(def.Id);
+            var want = enabledIds.Contains(def.Id);
             var existingKey = FindExisting(container, def);
 
             if (existingKey is null)
@@ -406,7 +452,7 @@ public sealed class OpenCodeSyncService
     }
 
     /// <summary>Finds the entry for <paramref name="def"/> by key, or by its signature in command/url.</summary>
-    private static string? FindExisting(JsonObject container, McpServerDefinition def)
+    internal static string? FindExisting(JsonObject container, McpServerDefinition def)
     {
         if (container[def.Id] is JsonObject)
             return def.Id;
