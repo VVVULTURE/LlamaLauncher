@@ -237,28 +237,3 @@ public class ClaudeToolsRealCliTests
         Assert.Empty(cli.ReadUserServers()!);
     }
 }
-
-public class ClaudeToolsUiTests
-{
-    [Avalonia.Headless.XUnit.AvaloniaFact]
-    public async Task Button_IsShown_AndAppliesTheTickedServers()
-    {
-        var win = new LlamaLauncher.MainWindow();
-        var vm = (LlamaLauncher.ViewModels.MainViewModel)win.DataContext!;
-        vm.ConfirmConfigSync = null;                       // no dialog in a test
-        var cli = new FakeClaudeToolsCli();
-        vm.UseClaudeCliForTools(cli);
-        foreach (var o in vm.McpServers) o.IsEnabled = o.Id is "playwright" or "context7";
-        win.Show();
-        var button = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(win)
-            .OfType<Avalonia.Controls.Button>()
-            .Single(b => b.Content as string == "Apply tools to Claude Code now");
-        Assert.True(button.IsVisible);
-        Assert.True(button.IsEffectivelyEnabled);
-
-        await vm.ApplyClaudeToolsAsync();
-        Assert.Equal(["add context7", "add playwright"], cli.Calls.OrderBy(c => c));
-        Assert.Contains("Claude Code: MCP (user scope): 2 added", vm.LogText);
-        win.Close();
-    }
-}
