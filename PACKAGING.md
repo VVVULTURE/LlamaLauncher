@@ -44,6 +44,15 @@ bundle carries it there (icons are generated under `packaging/linux/`).
 Keep the `AppId` GUID in the `.iss` **stable** across versions so upgrades
 replace the previous install instead of stacking.
 
+### Prerequisites script
+
+`packaging/windows/install-prerequisites.ps1` sets up a new PC (llama.cpp, the CUDA runtime
+libraries, the Visual C++ runtime and the agent tools; see the README). With
+`-InstallLauncher` it installs the latest release's `*-setup.exe` with
+`/VERYSILENT /CURRENTUSER`, or `/ALLUSERS` when an all-users install is already there, and finds
+that install by the `AppId` above, so keep the two in step. It's worth attaching the script
+to each release as well, so people can get it from the Releases page.
+
 ## Linux (.tar.gz + .deb)
 
 Needs the **.NET 8 SDK**; `dpkg-deb` (from `dpkg`) for the `.deb`.

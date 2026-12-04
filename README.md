@@ -26,6 +26,41 @@ page:
   or extract the `.tar.gz` and run `./LlamaLauncher`.
 - **macOS** — build from source for now (see [PACKAGING.md](PACKAGING.md)).
 
+### First-time setup on Windows
+
+LlamaLauncher drives `llama-server`, so a new PC also needs llama.cpp and a few tools.
+[`packaging/windows/install-prerequisites.ps1`](packaging/windows/install-prerequisites.ps1)
+installs everything except the models:
+
+- **llama.cpp** (prebuilt Windows release) into `C:\llama`, with NVIDIA's CUDA runtime
+  libraries (cudart, cuBLAS). It picks CUDA 13 or 12 from what your driver supports, or Vulkan
+  when there's no NVIDIA card. No CUDA Toolkit is needed.
+- The **Visual C++ runtime** llama.cpp needs, and an empty `C:\llama\models` folder.
+- **Agent tools**: Git, Node.js LTS, the .NET 10 SDK, OpenCode and the Roslyn MCP server
+  (`roslyn-mcp`), which cover the servers in the [Agent tools](#opencode-agent-tools-mcp-servers--lsp) list.
+
+Download the script, then in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-prerequisites.ps1 -InstallLauncher
+```
+
+| Switch | Does |
+|---|---|
+| `-InstallLauncher` | Also installs the latest LlamaLauncher release (per-user, no admin prompt) |
+| `-IncludeClaudeCode`, `-IncludeKilo` | Also installs Claude Code and/or the Kilo CLI |
+| `-SkipAgentTools` | Only llama.cpp and the Visual C++ runtime |
+| `-InstallDir H:\llama` | Installs somewhere else (then set the path in **⚙ Setup**) |
+| `-Backend Cuda13\|Cuda12\|Vulkan\|Cpu` | Forces a llama.cpp build instead of picking one |
+| `-Channel Newest` / `-LlamaBuild b12359` | Newest llama.cpp build (pre-releases included) / a specific one |
+| `-OpenFirewall` | Allows llama-server's port (8080) on Private and Domain networks, for other PCs or WSL (run as administrator) |
+| `-AddToPath` | Puts `C:\llama` on your PATH |
+
+It doesn't install NVIDIA drivers; it reads them with `nvidia-smi` and tells you if yours is
+missing or too old. Run it again any time to update llama.cpp: the previous build is kept in
+`C:\llama\previous-build`, and a running `llama-server` is stopped only after you confirm.
+Afterwards, open **⚙ Setup** and set the models folder to `C:\llama\models`.
+
 Your settings are **not** stored in the install folder — see
 [Where settings are stored](#where-settings-are-stored).
 
