@@ -17,7 +17,11 @@ public class ReviewFixTests
     /// <summary>A view model whose Agent tools list holds the real catalog, all unticked.</summary>
     private static MainViewModel VmWithCatalog(string? kiloPath = null, string? openCodePath = null)
     {
-        var vm = new MainViewModel { KiloPath = kiloPath ?? "", OpenCodePath = openCodePath ?? "" };
+        var vm = new MainViewModel
+        {
+            KiloPath = kiloPath ?? "", OpenCodePath = openCodePath ?? "",
+            UseKilo = kiloPath is not null, UseOpenCode = openCodePath is not null
+        };
         vm.McpServers.Clear();
         foreach (var def in McpCatalog.All)
             vm.McpServers.Add(new McpOption(def, isEnabled: false));

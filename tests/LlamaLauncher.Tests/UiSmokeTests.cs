@@ -37,7 +37,7 @@ public class UiSmokeTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void SetupWindow_ShowsKiloCard_WithOneRowPerPermission_AndRenders()
     {
-        var vm = new MainViewModel { KiloPath = Path.Combine(Path.GetTempPath(), "kilo-ui-smoke", "kilo.json") };
+        var vm = new MainViewModel { UseKilo = true, KiloPath = Path.Combine(Path.GetTempPath(), "kilo-ui-smoke", "kilo.json") };
         var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
         win.Show();
 
@@ -59,7 +59,7 @@ public class UiSmokeTests(ITestOutputHelper output)
 
         // The window is taller than the headless screen: scroll to the bottom, where the Kilo card is.
         var scroller = All<ScrollViewer>(win).OrderByDescending(v => v.Extent.Height).First();
-        var kiloTop = kiloHeaderTop(scroller, All<TextBlock>(win).First(t => t.Text == "Kilo"));
+        var kiloTop = kiloHeaderTop(scroller, All<TextBlock>(win).Last(t => t.Text == "Kilo"));   // the card header, not the Coding agents picker
         scroller.Offset = new Vector(0, Math.Max(0, kiloTop - 8));
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         var kiloShot = Path.Combine(ShotDir, "setup-kilo.png");
@@ -71,7 +71,7 @@ public class UiSmokeTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void ChoosingAPermission_FlowsToTheViewModel()
     {
-        var vm = new MainViewModel();
+        var vm = new MainViewModel { UseKilo = true };
         var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
         win.Show();
         var combo = All<ComboBox>(win).First(c => c.ItemsSource is IEnumerable<string> s && s.Contains(KiloPermissions.NotManaged));
@@ -83,7 +83,7 @@ public class UiSmokeTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void GitHubCard_ExplainsTheSteps_AndTheAddButtonNeedsATokenAndATool()
     {
-        var vm = new MainViewModel();
+        var vm = new MainViewModel { UseKilo = true };
         var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
         win.Show();
 
@@ -128,7 +128,11 @@ public class UiSmokeTests(ITestOutputHelper output)
         using var t = new TempDir();
         using var api = new FakeGitHubApi(_ => (200, """{"login":"octo"}""", "repo"));
         var env = new FakeUserEnvironment();
-        var vm = new MainViewModel { KiloPath = t.File("kilo.json"), OpenCodePath = t.File("opencode.json") };
+        var vm = new MainViewModel
+        {
+            UseKilo = true, UseOpenCode = true, UseClaudeCode = true,
+            KiloPath = t.File("kilo.json"), OpenCodePath = t.File("opencode.json")
+        };
         vm.UseGitHubService(new GitHubAuthService(env, new KiloSyncService(new FakeKiloCli(true, "")),
                                                   new OpenCodeSyncService(), new FakeClaudeCli(), new HttpClient(), api.Url));
         vm.GitHubToken = token;

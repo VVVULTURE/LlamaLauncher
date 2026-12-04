@@ -36,7 +36,7 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel()
     {
         _kilo = new KiloSyncService(_kiloCli);
-        ApplyKiloFeaturesCommand = new RelayCommand(_ => ApplyKiloFeatures());
+        ApplyKiloFeaturesCommand = new RelayCommand(_ => ApplyKiloFeatures(), _ => UseKilo);
         ApplyKiloCommand = new RelayCommand(_ => ApplyKilo(), _ => CanApplyKilo());
         UseDefaultKiloPathCommand = new RelayCommand(_ => KiloPath = KiloSyncService.DefaultConfigPath());
         InitializeGitHubCommands();
@@ -51,7 +51,7 @@ public sealed partial class MainViewModel : ObservableObject
         DeleteProfileCommand = new RelayCommand(_ => DeleteProfile(), _ => _selectedModel is not null && !_starting);
         ClearLogCommand = new RelayCommand(_ => ClearLog());
         WriteIniCommand = new RelayCommand(_ => WriteIni(announce: true));
-        ApplyOpenCodeFeaturesCommand = new RelayCommand(_ => ApplyOpenCodeFeatures());
+        ApplyOpenCodeFeaturesCommand = new RelayCommand(_ => ApplyOpenCodeFeatures(), _ => UseOpenCode);
         ApplyClaudeCodeCommand = new RelayCommand(_ => ApplyClaudeCode(), _ => CanApplyClaudeCode());
         RestoreClaudeCodeCommand = new RelayCommand(_ => RestoreClaudeCode(),
             _ => !string.IsNullOrWhiteSpace(ClaudeCodePath));
@@ -250,6 +250,7 @@ public sealed partial class MainViewModel : ObservableObject
         KiloPath = _config.KiloConfigPath;
         SyncKilo = _config.SyncKiloOnLoad;
         KiloYolo = _config.KiloYoloDangerous;
+        LoadAgentSelection();
         foreach (var option in KiloPermissionOptions)
             option.Selected = _config.KiloPermissions is { } saved && saved.TryGetValue(option.Key, out var action)
                               && KiloPermissions.IsValidAction(action)
@@ -319,6 +320,7 @@ public sealed partial class MainViewModel : ObservableObject
         _config.KiloConfigPath = KiloPath;
         _config.SyncKiloOnLoad = SyncKilo;
         _config.KiloYoloDangerous = KiloYolo;
+        SaveAgentSelection();
         _config.KiloPermissions = KiloPermissionOptions
             .Where(o => KiloPermissions.IsValidAction(o.Selected))
             .ToDictionary(o => o.Key, o => o.Selected, StringComparer.Ordinal);
@@ -670,6 +672,12 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Writes only the MCP and LSP selections to opencode.json (no model change).</summary>
     private async void ApplyOpenCodeFeatures()
     {
+        if (!UseOpenCode)
+        {
+            AppendLog("OpenCode: not picked under Coding agents in Setup; nothing written.");
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(OpenCodePath))
         {
             AppendLog("OpenCode: set the opencode.json path first.");
@@ -726,11 +734,17 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     private bool CanApplyClaudeCode()
-        => !string.IsNullOrWhiteSpace(ClaudeCodePath) && ClaudeCodeTarget() is not null;
+        => ClaudeCodeReady && ClaudeCodeTarget() is not null;
 
     /// <summary>Points Claude Code at the running (or selected) profile without relaunching.</summary>
     private async void ApplyClaudeCode()
     {
+        if (!UseClaudeCode)
+        {
+            AppendLog("Claude Code: not picked under Coding agents in Setup; nothing written.");
+            return;
+        }
+
         var cfg = ClaudeCodeTarget();
         if (cfg is null)
         {
@@ -835,19 +849,27 @@ public sealed partial class MainViewModel : ObservableObject
         var result = await Task.Run(() => _kilo.Sync(path, cfg.Alias, cfg.ProfileName, cfg.ContextSize,
                                                      cfg.Host, cfg.Port, features, vision: vision));
         AppendLog("Kilo: " + result.Message);
-        KiloStatus = result.Ok
-            ? (result.Wrote ? $"Synced, context {cfg.ContextSize:N0}" : "Already up to date")
-            : "Not synced: " + result.Message;
+        var warned = result.Message.Contains("WARNING", StringComparison.Ordinal);
+        KiloStatus = !result.Ok
+            ? "Not synced: " + result.Message
+            : (result.Wrote ? $"Synced, context {cfg.ContextSize:N0}" : "Already up to date") +
+              (warned ? " (with warnings: see the log)" : string.Empty);
         if (result.Wrote)
             AppendLog("Kilo: restart Kilo (or start a new session) to pick up the model.");
     }
 
     private bool CanApplyKilo()
-        => !string.IsNullOrWhiteSpace(KiloPath) && ClaudeCodeTarget() is not null;
+        => KiloReady && ClaudeCodeTarget() is not null;
 
     /// <summary>Points Kilo at the running (or selected) profile without relaunching the server.</summary>
     private async void ApplyKilo()
     {
+        if (!UseKilo)
+        {
+            AppendLog("Kilo: not picked under Coding agents in Setup; nothing written.");
+            return;
+        }
+
         var cfg = ClaudeCodeTarget(); // same rule as Claude Code: the running profile, else the selection
         if (cfg is null)
         {
@@ -875,6 +897,12 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Writes only the MCP and permission selections to the Kilo config (no model change).</summary>
     private async void ApplyKiloFeatures()
     {
+        if (!UseKilo)
+        {
+            AppendLog("Kilo: not picked under Coding agents in Setup; nothing written.");
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(KiloPath))
         {
             AppendLog("Kilo: set the Kilo config path in Setup first.");
@@ -968,70 +996,7 @@ public sealed partial class MainViewModel : ObservableObject
             Telemetry.OnServerStarted(cfg.Clone(), MonitoredGpusFor(cfg));
             OnRunningProfileChanged();
 
-            var syncOpenCode = SyncOpenCode && !string.IsNullOrWhiteSpace(OpenCodePath);
-            var syncClaudeCode = SyncClaudeCode && !string.IsNullOrWhiteSpace(ClaudeCodePath);
-            var syncKilo = SyncKilo && !string.IsNullOrWhiteSpace(KiloPath);
-
-            if (syncOpenCode || syncClaudeCode || syncKilo)
-            {
-                var files = new List<string>();
-                var parts = new List<string>();
-                if (syncOpenCode)
-                {
-                    files.Add(OpenCodePath);
-                    var imageNote = ExtraArgs.HasVision(cfg.ExtraArgs, ModelsFolder) ? ", image input" : string.Empty;
-                    parts.Add($"OpenCode: model {cfg.Alias} (context {cfg.ContextSize}{imageNote})\n{DescribeFeatures()}");
-                }
-                if (syncClaudeCode)
-                {
-                    files.Add(ClaudeCodePath);
-                    parts.Add(DescribeClaudeCode(cfg));
-                }
-                if (syncKilo)
-                {
-                    files.Add(KiloPath);
-                    parts.Add(DescribeKilo(cfg));
-                }
-
-                var proceed = ConfirmConfigSync is null ||
-                              await ConfirmConfigSync(string.Join("\n", files), string.Join("\n\n", parts));
-
-                // The server can exit (e.g. out of GPU memory) while the dialog is open; don't
-                // point the agents at a model that is no longer being served.
-                var stillRunning = _launcher.IsRunning
-                                   && string.Equals(_runningProfile, cfg.ProfileName, StringComparison.Ordinal);
-                if (proceed && !stillRunning)
-                {
-                    AppendLog($"Agent config update skipped: \"{cfg.ProfileName}\" is no longer running.");
-                    if (syncOpenCode) OpenCodeStatus = "Skipped: server stopped";
-                    if (syncClaudeCode) ClaudeCodeStatus = "Skipped: server stopped";
-                    if (syncKilo) KiloStatus = "Skipped: server stopped";
-                }
-                else if (proceed)
-                {
-                    if (syncOpenCode)
-                    {
-                        var result = _openCode.Sync(OpenCodePath, cfg.Alias, cfg.ProfileName,
-                                                    cfg.ContextSize, cfg.Host, cfg.Port, BuildFeatures(),
-                                                    vision: ExtraArgs.HasVision(cfg.ExtraArgs, ModelsFolder));
-                        AppendLog("OpenCode: " + result.Message);
-                        OpenCodeStatus = result.Changed
-                            ? $"Synced, context {cfg.ContextSize:N0}"
-                            : "Not synced: " + result.Message;
-                    }
-                    if (syncClaudeCode)
-                        SyncClaudeCodeFor(cfg);
-                    if (syncKilo)
-                        await SyncKiloForAsync(cfg);
-                }
-                else
-                {
-                    AppendLog("Agent config update skipped (declined).");
-                    if (syncOpenCode) OpenCodeStatus = "Skipped for this load";
-                    if (syncClaudeCode) ClaudeCodeStatus = "Skipped for this load";
-                    if (syncKilo) KiloStatus = "Skipped for this load";
-                }
-            }
+            await SyncAgentsAfterLoadAsync(cfg);
         }
         catch (Exception ex) when (!started)
         {
