@@ -81,6 +81,13 @@ public sealed class UpdateService
     }
 
     /// <summary>
+    /// True for a local/dev build: one built without -p:Version, which keeps the csproj's
+    /// placeholder 1.0.0. Every published release is newer than that, so an automatic check
+    /// would always announce an "update" for a build that isn't a release at all.
+    /// </summary>
+    public static bool IsDevBuild => CurrentVersion == new Version(1, 0, 0);
+
+    /// <summary>
     /// Parses "v1.6", "1.6.2", "1.6.0+abc123" or "1.7-beta" into a three-part version
     /// (build metadata and pre-release labels are ignored).
     /// </summary>

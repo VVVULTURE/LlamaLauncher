@@ -160,19 +160,35 @@ public sealed class LlamaServerLauncher
     /// </summary>
     private static void AddGpuSplitArgs(ModelConfig cfg, Action<string> add)
     {
+        var split = GpuSplitFor(cfg);
+        if (split.Mode is not null) add($"-sm {split.Mode}");
+        if (split.TensorSplit is not null) add($"-ts {split.TensorSplit}");
+        if (split.MainGpuPosition is int position) add($"-mg {position.ToString(Ci)}");
+    }
+
+    /// <summary>The multi-GPU options of a profile, shared by the command line and the INI preset.</summary>
+    /// <param name="Mode">split-mode, or null for the default.</param>
+    /// <param name="TensorSplit">tensor-split ("3,1"), or null.</param>
+    /// <param name="MainGpuPosition">main-gpu as llama-server counts it, or null.</param>
+    /// <param name="Devices">The nvidia-smi numbers the profile is limited to; empty = all.</param>
+    internal readonly record struct GpuSplit(string? Mode, string? TensorSplit, int? MainGpuPosition, IReadOnlyList<int> Devices);
+
+    internal static GpuSplit GpuSplitFor(ModelConfig cfg)
+    {
         var mode = (cfg.SplitMode ?? string.Empty).Trim().ToLowerInvariant();
-        if (mode is GpuPlanner.ModeLayer or GpuPlanner.ModeRow or GpuPlanner.ModeNone) add($"-sm {mode}");
+        var modeArg = mode is GpuPlanner.ModeLayer or GpuPlanner.ModeRow or GpuPlanner.ModeNone ? mode : null;
 
-        if (GpuPlanner.FormatSplit(cfg.TensorSplit) is { } split) add($"-ts {split}");
-
-        // --main-gpu counts the GPUs llama-server can see, so with CUDA_VISIBLE_DEVICES set
-        // it is the position in that list, not the nvidia-smi number.
+        // --main-gpu counts the GPUs llama-server can see, so with CUDA_VISIBLE_DEVICES (or
+        // --device) set it is the position in that list, not the nvidia-smi number.
+        var devices = GpuPlanner.ParseDevices(cfg.GpuDevices);
+        int? mainPosition = null;
         if (cfg.MainGpu >= 0)
         {
-            var devices = GpuPlanner.ParseDevices(cfg.GpuDevices);
             var position = devices.Count == 0 ? cfg.MainGpu : IndexOf(devices, cfg.MainGpu);
-            if (position >= 0) add($"-mg {position.ToString(Ci)}");
+            if (position >= 0) mainPosition = position;
         }
+
+        return new GpuSplit(modeArg, GpuPlanner.FormatSplit(cfg.TensorSplit), mainPosition, devices);
     }
 
     private static int IndexOf(IReadOnlyList<int> list, int value)
@@ -228,13 +244,18 @@ public sealed class LlamaServerLauncher
 
     private void StartLocked(string serverExePath, ModelConfig cfg, string modelsFolder)
     {
-        Stop(); // guarantee a single running server (the lock is re-entrant)
-
+        // Check what can be checked BEFORE stopping the running server, so a profile that can't
+        // start (wrong exe path, missing model file) doesn't leave the user with no server at all.
         if (!File.Exists(serverExePath))
-            throw new FileNotFoundException($"llama-server.exe not found at: {serverExePath}");
+            throw new FileNotFoundException($"llama-server not found at: {serverExePath}. The running server was left as is.");
+        var modelPath = Path.Combine(modelsFolder, cfg.FileName);
+        if (!File.Exists(modelPath))
+            throw new FileNotFoundException($"Model file not found: {modelPath}. The running server was left as is.");
 
         var caps = ServerCapabilities.Detect(serverExePath, out var capsWarning);
         var args = BuildArguments(cfg, modelsFolder, caps);
+
+        Stop(); // guarantee a single running server (the lock is re-entrant)
 
         var psi = new ProcessStartInfo
         {
@@ -266,6 +287,7 @@ public sealed class LlamaServerLauncher
         foreach (var (key, value) in env) OutputReceived?.Invoke($"> {key}={value}");
         OutputReceived?.Invoke($"> {QuoteArg(serverExePath)} {args}");
         if (capsWarning is not null) OutputReceived?.Invoke("WARNING: " + capsWarning);
+        if (caps.LoadModeNote(cfg.NoMmap, cfg.Mlock) is { } loadNote) OutputReceived?.Invoke("NOTE: " + loadNote);
         ExtraArgs.Expand(cfg.ExtraArgs, modelsFolder, out var note);
         if (note is not null) OutputReceived?.Invoke("NOTE: " + note);
     }
@@ -289,7 +311,13 @@ public sealed class LlamaServerLauncher
             if (!process.HasExited)
             {
                 process.Kill(entireProcessTree: true);
-                process.WaitForExit(5000);
+                if (!process.WaitForExit(5000))
+                {
+                    // Nothing more can be done from here; say so instead of reporting a clean stop.
+                    OutputReceived?.Invoke($"WARNING: llama-server (PID {process.Id}) did not exit within 5 s of being " +
+                                           "killed and may still be running and holding its port and GPU memory. " +
+                                           "End it in Task Manager (or with kill) if the next load fails.");
+                }
             }
         }
         catch

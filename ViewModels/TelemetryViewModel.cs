@@ -73,6 +73,13 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
     // Latest reading per GPU (nvidia-smi number), and the GPUs the running profile uses
     // (null = all of them). The gauges show the used GPUs combined.
     private readonly SortedDictionary<int, GpuSample> _gpuSamples = new();
+    // When each GPU last reported (monotonic seconds), so a card that disappears is dropped.
+    private readonly Dictionary<int, double> _gpuSeen = new();
+    private const double GpuStaleSeconds = 10;
+
+    // When /slots stopped answering after having answered (NaN = it is answering).
+    private double _unreachableSince = double.NaN;
+    private const double UnreachableIdleSeconds = 5;
     private IReadOnlyCollection<int>? _monitored;
     private double _vramBaselineGb = double.NaN;
     private double _vramPeakGb;
@@ -133,6 +140,7 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
         _lastStatus = SlotsStatus.Unreachable;
         _prevSlots.Clear();
         _lastPollSeconds = double.NaN;
+        _unreachableSince = double.NaN;
         _genSmoothed = 0;
         _promptSmoothed = 0;
         _reqTask = -1;
@@ -271,6 +279,18 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
                 Phase = ServerPhase.Loading;
             else if (status == SlotsStatus.Unsupported && Phase is ServerPhase.ReadingPrompt or ServerPhase.Generating)
                 Phase = ServerPhase.Idle;
+            else if (status == SlotsStatus.Unreachable && Phase is ServerPhase.ReadingPrompt or ServerPhase.Generating)
+            {
+                // One missed poll is normal under load; a server that stays silent is no longer
+                // known to be generating, so don't leave a frozen gauge reading "Generating".
+                if (double.IsNaN(_unreachableSince)) _unreachableSince = now;
+                else if (now - _unreachableSince >= UnreachableIdleSeconds)
+                {
+                    Phase = ServerPhase.Idle;
+                    _genSmoothed = 0;
+                    _promptSmoothed = 0;
+                }
+            }
 
             if (status == SlotsStatus.Unsupported) _everReachable = true;
             _lastPollSeconds = now;
@@ -279,6 +299,7 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
         }
 
         _everReachable = true;
+        _unreachableSince = double.NaN;
         var dt = double.IsNaN(_lastPollSeconds) ? 0 : now - _lastPollSeconds;
         _lastPollSeconds = now;
 
@@ -366,6 +387,17 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
         var totalChanged = !_gpuSamples.TryGetValue(sample.Index, out var previous)
                            || Math.Abs(previous.MemoryTotalGb - sample.MemoryTotalGb) > 0.01;
         _gpuSamples[sample.Index] = sample;
+
+        // A card that stopped reporting (removed, fell off the bus, driver reset) must not keep
+        // counting in the totals, the detected-GPU list or the end-of-round check below.
+        var nowSeconds = _clock.Elapsed.TotalSeconds;
+        _gpuSeen[sample.Index] = nowSeconds;
+        foreach (var stale in _gpuSeen.Where(kv => nowSeconds - kv.Value > GpuStaleSeconds).Select(kv => kv.Key).ToList())
+        {
+            _gpuSeen.Remove(stale);
+            if (_gpuSamples.Remove(stale)) totalChanged = true;
+        }
+
         GpuAvailable = true;
         GpuName = _gpuSamples.Values.First().Name;
 
@@ -451,6 +483,7 @@ public sealed class TelemetryViewModel : ObservableObject, IDisposable
     {
         var hadCard = _gpuSamples.Count > 0;
         _gpuSamples.Clear();
+        _gpuSeen.Clear();
         GpuAvailable = false;
         OnPropertyChanged(nameof(DetectedGpus));
         OnPropertyChanged(nameof(GpuCount));

@@ -126,6 +126,10 @@ public sealed class ChatTemplateService
     {
         var len = br.ReadUInt64();
         var bytes = br.ReadBytes(checked((int)len));
+        // ReadBytes returns fewer bytes at the end of a truncated file instead of throwing;
+        // a cut-off template must not be reported as a good one.
+        if ((ulong)bytes.Length != len)
+            throw new EndOfStreamException("The GGUF file ends in the middle of its metadata (incomplete download?).");
         return Encoding.UTF8.GetString(bytes);
     }
 

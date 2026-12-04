@@ -223,7 +223,10 @@ public static class GgufInfoReader
         if (heads <= 0 && arrays.TryGetValue(arch + ".attention.head_count", out var headArr) && headArr.Length > 0)
             heads = headArr[0];
 
-        var headDim = heads > 0 ? embedding / heads : 128;
+        // Missing embedding_length (or head_count) would give a head size of 0 and an estimate
+        // of "no KV cache"; fall back to the common 128 instead.
+        var headDim = heads > 0 && embedding > 0 ? embedding / heads : 128;
+        if (headDim <= 0) headDim = 128;
         var keyLength = Scalar("attention.key_length", headDim);
         var valueLength = Scalar("attention.value_length", headDim);
 

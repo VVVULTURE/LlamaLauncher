@@ -39,7 +39,7 @@ public sealed partial class MainViewModel : ObservableObject
         StopCommand = new RelayCommand(_ => StopServer(), _ => !_starting && _launcher.IsRunning);
         RescanCommand = new RelayCommand(_ => RescanAndSavePaths());
         DuplicateCommand = new RelayCommand(_ => DuplicateProfile(), _ => _selectedModel is not null);
-        DeleteProfileCommand = new RelayCommand(_ => DeleteProfile(), _ => _selectedModel is not null);
+        DeleteProfileCommand = new RelayCommand(_ => DeleteProfile(), _ => _selectedModel is not null && !_starting);
         ClearLogCommand = new RelayCommand(_ => ClearLog());
         WriteIniCommand = new RelayCommand(_ => WriteIni(announce: true));
         ApplyOpenCodeFeaturesCommand = new RelayCommand(_ => ApplyOpenCodeFeatures());
@@ -224,6 +224,8 @@ public sealed partial class MainViewModel : ObservableObject
         AppendLog($"Config: {_configService.ConfigPath}");
         if (_configService.LoadWarning is { } loadWarning)
             AppendLog("WARNING: " + loadWarning);
+        if (_history?.LoadWarning is { } historyWarning)
+            AppendLog("WARNING: " + historyWarning);
         AppendLog($"Loaded {Models.Count} profile(s){HiddenNote}; models folder: {ModelsFolder}.");
         WriteIni(announce: true);
     }
@@ -290,17 +292,44 @@ public sealed partial class MainViewModel : ObservableObject
             : PresetIniPath.Trim();
 
     private string _lastIniWarnings = string.Empty;
+    private bool _iniWaitingForProbe;
+    private bool _iniAnnouncePending;
 
+    /// <summary>
+    /// Rewrites the llama-server INI preset (only when its content changed). The preset depends
+    /// on which flags the llama-server build accepts, found by running <c>llama-server --help</c>
+    /// (up to 15 s the first time per executable). That never runs on the UI thread: until the
+    /// answer is in, the write waits for it and happens as soon as it arrives.
+    /// </summary>
     private void WriteIni(bool announce)
     {
         if (!WritePresetIni) return;
 
+        var serverPath = _config.LlamaServerPath;
+        if (!ServerCapabilities.TryGetCached(serverPath, out _))
+        {
+            _iniAnnouncePending |= announce;
+            if (_iniWaitingForProbe) return;
+            _iniWaitingForProbe = true;
+            ServerCapabilities.DetectAsync(serverPath).ContinueWith(_ => Dispatch(() =>
+            {
+                _iniWaitingForProbe = false;
+                var pendingAnnounce = _iniAnnouncePending;
+                _iniAnnouncePending = false;
+                WriteIni(pendingAnnounce);
+            }), TaskScheduler.Default);
+            return;
+        }
+
+        var caps = ServerCapabilities.Detect(serverPath, out var capsWarning); // cached: instant
         var path = ResolveIniPath();
         try
         {
-            var count = _presetIni.Write(_config, path);
+            var count = _presetIni.Write(_config, path, caps, capsWarning, out var changed);
             if (announce)
-                AppendLog($"Wrote llama-server preset ({count} model(s)): {path}");
+                AppendLog(changed
+                    ? $"Wrote llama-server preset ({count} model(s)): {path}"
+                    : $"llama-server preset is up to date ({count} model(s)): {path}");
 
             // The INI is rewritten on every save; repeat its warnings only when they change.
             var warnings = string.Join("\n", _presetIni.Warnings);
@@ -416,18 +445,82 @@ public sealed partial class MainViewModel : ObservableObject
         RefreshGarage();
     }
 
+    // ---- Unsaved edits ----------------------------------------------------------
+    // Switching tiles used to rebuild the editor from the saved profile, silently dropping
+    // edits. Now a dirty editor is parked as a draft per profile and comes back (still
+    // unsaved) when that profile is selected again; Undo discards it, and closing the window
+    // asks what to do with any that are left.
+
+    /// <summary>Profile key the current editor was built for (null when none, or once its edits are settled).</summary>
+    private string? _editorKey;
+    private readonly Dictionary<string, ModelConfig> _drafts = new(StringComparer.Ordinal);
+
+    /// <summary>True when any profile has edits that haven't been saved.</summary>
+    public bool HasUnsavedEdits => Editor is { IsDirty: true } || _drafts.Count > 0;
+
+    /// <summary>Profile names with unsaved edits, for the close prompt.</summary>
+    public IReadOnlyList<string> UnsavedProfileNames
+    {
+        get
+        {
+            var names = new List<string>(_drafts.Keys);
+            if (Editor is { IsDirty: true } && _editorKey is not null && !names.Contains(_editorKey))
+                names.Add(_editorKey);
+            names.Sort(StringComparer.OrdinalIgnoreCase);
+            return names;
+        }
+    }
+
+    private void StashEditorDraft()
+    {
+        if (_editor is { IsDirty: true } editor && _editorKey is not null && _config.Models.ContainsKey(_editorKey))
+            _drafts[_editorKey] = editor.ToModel();
+    }
+
+    /// <summary>Saves every profile with unsaved edits (used when closing the window).</summary>
+    public void SaveAllUnsavedEdits()
+    {
+        StashEditorDraft();
+        _editorKey = null;
+        foreach (var (key, draft) in _drafts.ToList())
+        {
+            if (!_config.Models.ContainsKey(key)) continue;
+            draft.IsConfigured = true;
+            var newKey = string.IsNullOrWhiteSpace(draft.ProfileName) ? key : draft.ProfileName.Trim();
+            if (!string.Equals(newKey, key, StringComparison.Ordinal))
+            {
+                newKey = MakeUniqueKey(newKey, exclude: key);
+                _config.Models.Remove(key);
+                _history?.Rename(key, newKey);
+            }
+            draft.ProfileName = newKey;
+            _config.Models[newKey] = draft;
+            AppendLog($"Saved profile \"{newKey}\".");
+        }
+        _drafts.Clear();
+        SaveConfig();
+    }
+
     private void BuildEditor()
     {
+        StashEditorDraft();
+
         if (_selectedModel is not null &&
             _config.Models.TryGetValue(_selectedModel.ProfileName, out var cfg))
         {
-            var editor = new ModelConfigViewModel(cfg.Clone());
+            var key = _selectedModel.ProfileName;
+            var hasDraft = _drafts.Remove(key, out var draft);
+            var editor = new ModelConfigViewModel(hasDraft ? draft! : cfg.Clone());
+            if (hasDraft) editor.IsDirty = true;
             editor.LayerCount = LayerCountFor(cfg.FileName);
             editor.PropertyChanged += OnEditorPropertyChanged;
+            _editorKey = key;
             Editor = editor;
+            if (hasDraft) AppendLog($"\"{key}\" has unsaved edits (Save keeps them, Undo discards them).");
         }
         else
         {
+            _editorKey = null;
             Editor = null;
         }
         OnEditorChanged();
@@ -450,6 +543,9 @@ public sealed partial class MainViewModel : ObservableObject
         var oldKey = _selectedModel.ProfileName;
         var model = Editor.ToModel();
         model.IsConfigured = true;
+        // These edits are being saved: don't park them as a draft when the list is rebuilt.
+        _drafts.Remove(oldKey);
+        _editorKey = null;
 
         // Resolve the (possibly renamed) profile key, keeping it unique.
         var newKey = string.IsNullOrWhiteSpace(model.ProfileName)
@@ -474,7 +570,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void Cancel()
     {
-        BuildEditor(); // discard edits by reloading from the stored config
+        // Discard edits by reloading from the stored config (and forget any parked draft).
+        if (_editorKey is not null) _drafts.Remove(_editorKey);
+        _editorKey = null;
+        BuildEditor();
         RaiseCommands();
     }
 
@@ -511,7 +610,7 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>Writes only the MCP and LSP selections to opencode.json (no model change).</summary>
-    private void ApplyOpenCodeFeatures()
+    private async void ApplyOpenCodeFeatures()
     {
         if (string.IsNullOrWhiteSpace(OpenCodePath))
         {
@@ -519,11 +618,28 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        PersistSettings();
-        var result = _openCode.ApplyFeatures(OpenCodePath, BuildFeatures());
-        AppendLog("OpenCode: " + result.Message);
-        if (result.Changed)
-            AppendLog("OpenCode: restart OpenCode to load the new tools.");
+        try
+        {
+            PersistSettings();
+            // Same preview and confirmation a Load shows before it touches agent configs.
+            var proceed = ConfirmConfigSync is null ||
+                          await ConfirmConfigSync(OpenCodePath, "OpenCode (agent tools only, model unchanged)\n" + DescribeFeatures());
+            if (!proceed)
+            {
+                AppendLog("OpenCode: update skipped (declined).");
+                return;
+            }
+
+            var result = _openCode.ApplyFeatures(OpenCodePath, BuildFeatures());
+            AppendLog("OpenCode: " + result.Message);
+            if (result.Changed)
+                AppendLog("OpenCode: restart OpenCode to load the new tools.");
+        }
+        catch (Exception ex)
+        {
+            // async void: an escaping exception would end the process.
+            AppendLog($"OpenCode: update failed: {ex.Message}");
+        }
     }
 
     /// <summary>Summary of what the Claude Code sync writes for <paramref name="cfg"/>.</summary>
@@ -582,12 +698,29 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>Removes the local-model settings so Claude Code uses Anthropic again.</summary>
-    private void RestoreClaudeCode()
+    private async void RestoreClaudeCode()
     {
-        PersistSettings();
-        var result = _claudeCode.Restore(ClaudeCodePath);
-        AppendLog("Claude Code: " + result.Message);
-        ClaudeCodeStatus = "Using Anthropic (restored)";
+        try
+        {
+            PersistSettings();
+            var proceed = ConfirmConfigSync is null ||
+                          await ConfirmConfigSync(ClaudeCodePath,
+                              "Claude Code: remove the local-model settings (server URL, model names, context) " +
+                              "and LlamaLauncher's YOLO-DANGEROUS mode, so Claude Code uses Anthropic again.");
+            if (!proceed)
+            {
+                AppendLog("Claude Code: restore skipped (declined).");
+                return;
+            }
+
+            var result = _claudeCode.Restore(ClaudeCodePath);
+            AppendLog("Claude Code: " + result.Message);
+            ClaudeCodeStatus = result.Changed ? "Using Anthropic (restored)" : "Not restored: " + result.Message;
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"Claude Code: restore failed: {ex.Message}");
+        }
     }
 
     /// <summary>True while a Load is stopping the old server and starting the new one.</summary>
@@ -708,11 +841,20 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex) when (!started)
         {
-            ServerStatus = "Error";
             AppendLog($"Failed to start server: {ex.Message}");
-            _runningProfile = null;
-            Telemetry.OnServerStopped();
-            OnRunningProfileChanged();
+            if (_launcher.IsRunning && _runningProfile is not null)
+            {
+                // Start checks the exe and model file before stopping anything, so the server
+                // that was running is still up: keep showing it.
+                ServerStatus = $"Running: {_runningProfile} (switch failed)";
+            }
+            else
+            {
+                ServerStatus = "Error";
+                _runningProfile = null;
+                Telemetry.OnServerStopped();
+                OnRunningProfileChanged();
+            }
         }
         catch (Exception ex)
         {
@@ -749,20 +891,53 @@ public sealed partial class MainViewModel : ObservableObject
         RaiseCommands();
     }
 
-    private void DeleteProfile()
-    {
-        if (_selectedModel is null) return;
+    /// <summary>
+    /// Set by the view to ask a yes/no question: title, message, text of the "yes" button.
+    /// Returns true to go ahead. Null = go ahead without asking.
+    /// </summary>
+    public Func<string, string, string, System.Threading.Tasks.Task<bool>>? ConfirmAction { get; set; }
 
-        var key = _selectedModel.ProfileName;
-        if (_config.Models.Remove(key))
+    private async void DeleteProfile()
+    {
+        try
         {
-            _history?.Delete(key);
-            SaveConfig();
-            // If the file is still on disk with no remaining profile, scan re-adds a NEW one.
-            ScanAndMerge();
-            AppendLog($"Deleted profile \"{key}\".");
+            if (_selectedModel is null) return;
+            var key = _selectedModel.ProfileName;
+            var isRunning = string.Equals(_runningProfile, key, StringComparison.Ordinal) && _launcher.IsRunning;
+
+            // Deleting drops the profile's settings and its saved speed/memory history; it can't be undone.
+            var message = $"Delete the profile \"{key}\"? Its settings and saved run history (best speed, " +
+                          "measured memory) are removed. The model file itself is not deleted.";
+            if (isRunning) message += "\n\nThis profile is running; its server will be stopped first.";
+            if (ConfirmAction is not null && !await ConfirmAction("Delete profile?", message, "Delete"))
+                return;
+
+            // The selection may have changed while the dialog was open.
+            if (!_config.Models.ContainsKey(key)) return;
+
+            if (string.Equals(_runningProfile, key, StringComparison.Ordinal))
+            {
+                // Otherwise the server keeps running with no tile (and no Stop button) left for it.
+                StopServer();
+            }
+
+            if (_config.Models.Remove(key))
+            {
+                _drafts.Remove(key);
+                if (string.Equals(_editorKey, key, StringComparison.Ordinal)) _editorKey = null;
+                _history?.Delete(key);
+                SaveConfig();
+                // If the file is still on disk with no remaining profile, scan re-adds a NEW one.
+                ScanAndMerge();
+                AppendLog($"Deleted profile \"{key}\".");
+            }
+            RaiseCommands();
         }
-        RaiseCommands();
+        catch (Exception ex)
+        {
+            // async void: an escaping exception would end the process.
+            AppendLog($"Delete failed: {ex.Message}");
+        }
     }
 
     private void RescanAndSavePaths()

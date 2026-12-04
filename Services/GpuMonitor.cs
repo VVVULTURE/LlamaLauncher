@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Threading;
 
 namespace LlamaLauncher.Services;
 
@@ -28,14 +29,23 @@ public sealed class GpuMonitor : IDisposable
     private const string Query =
         "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit";
 
+    /// <summary>How long to wait before trying nvidia-smi again after it failed or stopped.</summary>
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
+
+    private readonly object _gate = new();
     private Process? _process;
+    private Timer? _retry;
     private int _intervalMs = 1000; // passed to nvidia-smi as -lms on every (re)start
-    private bool _disposed;
+    private volatile bool _disposed;
 
     /// <summary>Raised for each sample (one per GPU per interval), on a background thread.</summary>
     public event Action<GpuSample>? SampleReceived;
 
-    /// <summary>Raised once when nvidia-smi can't be started or stops, on a background thread.</summary>
+    /// <summary>
+    /// Raised when nvidia-smi can't be started or stops, on a background thread. The monitor
+    /// keeps retrying every 30 s (a driver hiccup, or a driver installed after launch), and
+    /// <see cref="SampleReceived"/> resumes when it works again.
+    /// </summary>
     public event Action<string>? Unavailable;
 
     public bool Available { get; private set; }
@@ -48,6 +58,15 @@ public sealed class GpuMonitor : IDisposable
 
     private void Restart()
     {
+        lock (_gate)
+        {
+            RestartLocked();
+        }
+    }
+
+    private void RestartLocked()
+    {
+        CancelRetry();
         StopProcess();
         if (_disposed) return;
 
@@ -79,6 +98,7 @@ public sealed class GpuMonitor : IDisposable
                 if (_disposed || !ReferenceEquals(process, _process)) return;
                 Available = false;
                 Unavailable?.Invoke("nvidia-smi stopped");
+                ScheduleRetry();
             };
             process.Start();
             process.BeginOutputReadLine();
@@ -89,7 +109,24 @@ public sealed class GpuMonitor : IDisposable
         {
             Available = false;
             Unavailable?.Invoke("nvidia-smi not found");
+            ScheduleRetry();
         }
+    }
+
+    private void ScheduleRetry()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            CancelRetry();
+            _retry = new Timer(_ => Restart(), null, RetryDelay, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private void CancelRetry()
+    {
+        _retry?.Dispose();
+        _retry = null;
     }
 
     /// <summary>Parses one CSV line such as "0, NVIDIA GeForce RTX 5060 Ti, 97, 14950, 16311, 61, 142.31, 180.00".</summary>
@@ -154,7 +191,11 @@ public sealed class GpuMonitor : IDisposable
 
     public void Dispose()
     {
-        _disposed = true;
-        StopProcess();
+        lock (_gate)
+        {
+            _disposed = true;
+            CancelRetry();
+            StopProcess();
+        }
     }
 }

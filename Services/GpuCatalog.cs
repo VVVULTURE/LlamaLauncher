@@ -234,11 +234,17 @@ public static class GpuCatalog
         var key = NameKey(nvidiaSmiName);
         var candidates = All.Where(c => NameKey(c.Name) == key).ToList();
 
-        // Some laptop-only chips (RTX 2050, for one) report without "Laptop GPU".
-        if (candidates.Count == 0)
+        // Some laptop-only chips (RTX 2050, for one) report without "Laptop GPU", so a name
+        // without "laptop" may match a listed laptop card. Only that way round: a name that
+        // does say "Laptop" must never resolve to the desktop card of the same number.
+        if (candidates.Count == 0 && !key.Contains("laptop", StringComparison.Ordinal))
         {
-            var bare = key.Replace("laptop", string.Empty, StringComparison.Ordinal);
-            candidates = All.Where(c => NameKey(c.Name).Replace("laptop", string.Empty, StringComparison.Ordinal) == bare).ToList();
+            candidates = All.Where(c =>
+            {
+                var cardKey = NameKey(c.Name);
+                return cardKey.Contains("laptop", StringComparison.Ordinal)
+                       && cardKey.Replace("laptop", string.Empty, StringComparison.Ordinal) == key;
+            }).ToList();
         }
 
         if (candidates.Count == 0) return null;

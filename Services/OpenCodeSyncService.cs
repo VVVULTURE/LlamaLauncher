@@ -54,16 +54,16 @@ public sealed class OpenCodeSyncService
         if (string.IsNullOrWhiteSpace(alias))
             return new Result(false, "Model has no alias; cannot configure an OpenCode model entry.");
 
-        if (!TryLoad(openCodePath, out var rootObj, out var existed, out var error))
+        if (!AgentConfigFile.TryLoad(openCodePath, SchemaUrl, "opencode.json",
+                out var rootObj, out var existed, out var hadComments, out var error))
             return new Result(false, error);
 
         var note = ApplyModel(rootObj, alias, displayName, context, host, port, existed, switchActiveModel, vision);
+        var yolo = new YoloPlan();
         if (features is not null)
-            note += "; " + ApplyFeatures(rootObj, features);
+            note += "; " + ApplyFeatures(rootObj, features, openCodePath, yolo);
 
-        return TrySave(openCodePath, rootObj, out error)
-            ? new Result(true, note + ".")
-            : new Result(false, error);
+        return Save(openCodePath, rootObj, note, hadComments, yolo);
     }
 
     /// <summary>Applies only the MCP and LSP selections, leaving model settings untouched.</summary>
@@ -72,14 +72,39 @@ public sealed class OpenCodeSyncService
         if (string.IsNullOrWhiteSpace(openCodePath))
             return new Result(false, "OpenCode path not set; skipped.");
 
-        if (!TryLoad(openCodePath, out var rootObj, out _, out var error))
+        if (!AgentConfigFile.TryLoad(openCodePath, SchemaUrl, "opencode.json",
+                out var rootObj, out _, out var hadComments, out var error))
             return new Result(false, error);
 
-        var note = ApplyFeatures(rootObj, features);
+        var yolo = new YoloPlan();
+        var note = ApplyFeatures(rootObj, features, openCodePath, yolo);
+        return Save(openCodePath, rootObj, note, hadComments, yolo);
+    }
 
-        return TrySave(openCodePath, rootObj, out error)
-            ? new Result(true, note + ".")
-            : new Result(false, error);
+    /// <summary>
+    /// Writes the stash YOLO needs first (so a permission policy is never replaced without a
+    /// copy), then the file itself, then drops a stash that has been put back.
+    /// </summary>
+    private static Result Save(string path, JsonObject rootObj, string note, bool hadComments, YoloPlan yolo)
+    {
+        if (yolo.StashToWrite is not null && AgentConfigFile.WriteStash(path, yolo.StashToWrite) is { } stashError)
+            return new Result(false,
+                $"Could not save a copy of your permission settings ({stashError}); opencode.json was not changed.");
+
+        if (!AgentConfigFile.TrySave(path, rootObj, "opencode.json", out var backupNote, out var error))
+            return new Result(false, error);
+
+        if (yolo.DeleteStashAfterSave)
+            AgentConfigFile.DeleteStash(path);
+
+        return new Result(true, note + backupNote + AgentConfigFile.CommentsNote(path, hadComments) + ".");
+    }
+
+    /// <summary>What ApplyYolo needs done around the save.</summary>
+    private sealed class YoloPlan
+    {
+        public JsonObject? StashToWrite;
+        public bool DeleteStashAfterSave;
     }
 
     // ---- Model -------------------------------------------------------------
@@ -128,7 +153,7 @@ public sealed class OpenCodeSyncService
         var created = false;
         if (updated == 0)
         {
-            var targetKey = ResolveTargetProvider(providers);
+            var targetKey = ResolveTargetProvider(providers, host, port);
             if (providers[targetKey] is not JsonObject targetProvider)
             {
                 targetProvider = NewProvider(host, port);
@@ -228,11 +253,11 @@ public sealed class OpenCodeSyncService
 
     // ---- Features (MCP + LSP) ----------------------------------------------
 
-    private static string ApplyFeatures(JsonObject rootObj, OpenCodeFeatures features)
+    private static string ApplyFeatures(JsonObject rootObj, OpenCodeFeatures features, string path, YoloPlan yolo)
     {
         var mcpNote = ApplyMcp(rootObj, features);
         var lspNote = ApplyLsp(rootObj, features.EnableLsp);
-        var yoloNote = ApplyYolo(rootObj, features.YoloDangerous);
+        var yoloNote = ApplyYolo(rootObj, features.YoloDangerous, path, yolo);
         return $"{mcpNote}; {lspNote}; {yoloNote}";
     }
 
@@ -255,21 +280,43 @@ public sealed class OpenCodeSyncService
     }
 
     /// <summary>
-    /// On: replaces "permission" with the allow-everything block. Off: removes "permission"
-    /// only when it is exactly that block, so a policy the user wrote by hand is kept.
+    /// On: replaces "permission" with the allow-everything block, first keeping whatever was
+    /// there (or that nothing was) in a stash beside the file. Off: when "permission" is still
+    /// exactly that block, puts the stashed policy back (or removes the block if there was
+    /// none). A policy the user wrote while YOLO was on is never touched.
     /// </summary>
-    private static string ApplyYolo(JsonObject rootObj, bool enable)
+    private static string ApplyYolo(JsonObject rootObj, bool enable, string path, YoloPlan plan)
     {
         var yolo = BuildYoloPermission();
+        var current = rootObj["permission"];
+        var isYolo = current is not null && JsonNode.DeepEquals(current, yolo);
 
         if (enable)
         {
+            if (isYolo)
+                return "YOLO-DANGEROUS on (all tools allowed without asking)";
+
+            // Keep what YOLO replaces. A newer stash always wins: it holds the policy that was
+            // in force right before this switch-on.
+            var stash = new JsonObject { ["hadPermission"] = current is not null };
+            if (current is not null) stash["permission"] = current.DeepClone();
+            plan.StashToWrite = stash;
+
             rootObj["permission"] = yolo;
-            return "YOLO-DANGEROUS on (all tools allowed without asking)";
+            return current is null
+                ? "YOLO-DANGEROUS on (all tools allowed without asking)"
+                : "YOLO-DANGEROUS on (all tools allowed without asking; your permission block was saved and comes back when YOLO is turned off)";
         }
 
-        if (rootObj["permission"] is JsonNode current && JsonNode.DeepEquals(current, yolo))
+        if (isYolo)
         {
+            plan.DeleteStashAfterSave = true;
+            if (AgentConfigFile.TryReadStash(path, out var stash) && stash!["permission"] is JsonNode saved)
+            {
+                rootObj["permission"] = saved.DeepClone();
+                return "YOLO-DANGEROUS off (your previous permission block restored)";
+            }
+
             rootObj.Remove("permission");
             return "YOLO-DANGEROUS off (permission block removed)";
         }
@@ -438,82 +485,49 @@ public sealed class OpenCodeSyncService
         return entry;
     }
 
-    // ---- File I/O ----------------------------------------------------------
-
-    private static bool TryLoad(string path, out JsonObject rootObj, out bool existed, out string error)
-    {
-        error = string.Empty;
-        existed = File.Exists(path);
-
-        if (!existed)
-        {
-            rootObj = new JsonObject { ["$schema"] = SchemaUrl };
-            return true;
-        }
-
-        try
-        {
-            var text = File.ReadAllText(path);
-            var docOptions = new JsonDocumentOptions
-            {
-                AllowTrailingCommas = true,
-                CommentHandling = JsonCommentHandling.Skip
-            };
-            var parsed = string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text, documentOptions: docOptions);
-            if (parsed is not null and not JsonObject)
-            {
-                // An array or scalar root is not an OpenCode config we understand. Refuse rather
-                // than replace the user's file with a fresh object (mirrors ClaudeCodeSyncService).
-                rootObj = new JsonObject();
-                error = "opencode.json is not a JSON object; not touching it.";
-                return false;
-            }
-            rootObj = parsed as JsonObject ?? new JsonObject { ["$schema"] = SchemaUrl };
-            return true;
-        }
-        catch (Exception ex)
-        {
-            rootObj = new JsonObject();
-            error = $"Failed to parse opencode.json: {ex.Message}";
-            return false;
-        }
-    }
-
-    private static bool TrySave(string path, JsonObject rootObj, out string error)
-    {
-        error = string.Empty;
-        try
-        {
-            var dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-            var writeOptions = new JsonSerializerOptions { WriteIndented = true };
-            File.WriteAllText(path, rootObj.ToJsonString(writeOptions) + System.Environment.NewLine);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            error = $"Failed to write opencode.json: {ex.Message}";
-            return false;
-        }
-    }
-
     // ---- Provider helpers --------------------------------------------------
 
-    /// <summary>Prefer the app's own provider, else a single existing provider, else create ours.</summary>
-    private static string ResolveTargetProvider(JsonObject providers)
+    /// <summary>
+    /// Prefer the app's own provider. Otherwise reuse a single existing provider only when it
+    /// is an OpenAI-compatible one already pointing at this llama-server (a provider the user
+    /// set up by hand for it); never a cloud provider such as anthropic or openrouter, which
+    /// would route the local model through that provider's endpoint and credentials.
+    /// Anything else gets the app's own provider.
+    /// </summary>
+    private static string ResolveTargetProvider(JsonObject providers, string host, int port)
     {
         if (providers[ProviderId] is JsonObject)
             return ProviderId;
 
-        string? only = null;
+        string? match = null;
         var count = 0;
         foreach (var p in providers)
         {
-            if (p.Value is JsonObject) { only = p.Key; count++; }
+            if (p.Value is not JsonObject provider || !PointsAtServer(provider, host, port)) continue;
+            match = p.Key;
+            count++;
         }
-        return count == 1 && only is not null ? only : ProviderId;
+        return count == 1 && match is not null ? match : ProviderId;
     }
+
+    /// <summary>True for an "@ai-sdk/openai-compatible" provider whose baseURL is this server.</summary>
+    private static bool PointsAtServer(JsonObject provider, string host, int port)
+    {
+        if (provider["npm"] is not JsonValue npm || !npm.TryGetValue<string>(out var package) ||
+            !string.Equals(package, "@ai-sdk/openai-compatible", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (provider["options"] is not JsonObject options || options["baseURL"] is not JsonValue url ||
+            !url.TryGetValue<string>(out var baseUrl) || !Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri))
+            return false;
+        if (uri.Port != port) return false;
+
+        var clientHost = string.IsNullOrWhiteSpace(host) || host == "0.0.0.0" ? "127.0.0.1" : host.Trim();
+        return uri.IsLoopback && IsLoopbackName(clientHost)
+               || string.Equals(uri.Host, clientHost, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsLoopbackName(string host)
+        => host is "127.0.0.1" or "localhost" or "::1" or "[::1]";
 
     private static JsonObject NewProvider(string host, int port)
     {
