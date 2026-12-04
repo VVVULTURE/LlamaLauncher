@@ -189,7 +189,14 @@ public sealed class ConfigService
         cfg.OpenCodePath ??= string.Empty;
         cfg.PresetIniPath ??= string.Empty;
         cfg.ClaudeCodeSettingsPath ??= string.Empty;
+        cfg.KiloConfigPath ??= string.Empty;
         cfg.SkippedUpdateVersion ??= string.Empty;
+
+        // Configs from before the coding-agent picker have no Use* flags: keep every agent the
+        // user had already pointed at a file, and leave the rest unselected.
+        cfg.UseOpenCode ??= !string.IsNullOrWhiteSpace(cfg.OpenCodePath);
+        cfg.UseClaudeCode ??= !string.IsNullOrWhiteSpace(cfg.ClaudeCodeSettingsPath);
+        cfg.UseKilo ??= !string.IsNullOrWhiteSpace(cfg.KiloConfigPath);
         cfg.GpuCardId ??= defaults.GpuCardId;
         // EnabledMcpServers stays nullable on purpose: null means "never chosen, use the defaults".
 

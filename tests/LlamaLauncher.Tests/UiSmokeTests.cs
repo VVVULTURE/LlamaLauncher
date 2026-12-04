@@ -37,7 +37,7 @@ public class UiSmokeTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void SetupWindow_ShowsKiloCard_WithOneRowPerPermission_AndRenders()
     {
-        var vm = new MainViewModel { KiloPath = Path.Combine(Path.GetTempPath(), "kilo-ui-smoke", "kilo.json") };
+        var vm = new MainViewModel { UseKilo = true, KiloPath = Path.Combine(Path.GetTempPath(), "kilo-ui-smoke", "kilo.json") };
         var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
         win.Show();
 
@@ -59,7 +59,7 @@ public class UiSmokeTests(ITestOutputHelper output)
 
         // The window is taller than the headless screen: scroll to the bottom, where the Kilo card is.
         var scroller = All<ScrollViewer>(win).OrderByDescending(v => v.Extent.Height).First();
-        var kiloTop = kiloHeaderTop(scroller, All<TextBlock>(win).First(t => t.Text == "Kilo"));
+        var kiloTop = kiloHeaderTop(scroller, All<TextBlock>(win).Last(t => t.Text == "Kilo"));   // the card header, not the Coding agents picker
         scroller.Offset = new Vector(0, Math.Max(0, kiloTop - 8));
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         var kiloShot = Path.Combine(ShotDir, "setup-kilo.png");
@@ -71,7 +71,7 @@ public class UiSmokeTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void ChoosingAPermission_FlowsToTheViewModel()
     {
-        var vm = new MainViewModel();
+        var vm = new MainViewModel { UseKilo = true };
         var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
         win.Show();
         var combo = All<ComboBox>(win).First(c => c.ItemsSource is IEnumerable<string> s && s.Contains(KiloPermissions.NotManaged));
@@ -83,7 +83,7 @@ public class UiSmokeTests(ITestOutputHelper output)
     [AvaloniaFact]
     public void GitHubCard_ExplainsTheSteps_AndTheAddButtonNeedsATokenAndATool()
     {
-        var vm = new MainViewModel();
+        var vm = new MainViewModel { UseKilo = true };
         var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
         win.Show();
 
@@ -128,7 +128,11 @@ public class UiSmokeTests(ITestOutputHelper output)
         using var t = new TempDir();
         using var api = new FakeGitHubApi(_ => (200, """{"login":"octo"}""", "repo"));
         var env = new FakeUserEnvironment();
-        var vm = new MainViewModel { KiloPath = t.File("kilo.json"), OpenCodePath = t.File("opencode.json") };
+        var vm = new MainViewModel
+        {
+            UseKilo = true, UseOpenCode = true, UseClaudeCode = true,
+            KiloPath = t.File("kilo.json"), OpenCodePath = t.File("opencode.json")
+        };
         vm.UseGitHubService(new GitHubAuthService(env, new KiloSyncService(new FakeKiloCli(true, "")),
                                                   new OpenCodeSyncService(), new FakeClaudeCli(), new HttpClient(), api.Url));
         vm.GitHubToken = token;
@@ -149,5 +153,130 @@ public class UiSmokeTests(ITestOutputHelper output)
         Assert.DoesNotContain(token, vm.GitHubResult);
         Assert.DoesNotContain(token, vm.LogText);                                 // and never in the app log
         Assert.DoesNotContain(token, File.ReadAllText(t.File("kilo.json")));
+    }
+
+    // Lives here rather than in ReviewFixTests: every [AvaloniaFact] must share this class so the
+    // headless UI thread is never driven by two test classes at once (xUnit runs classes in parallel).
+    [AvaloniaFact]
+    public async Task AddingGitHubAuth_TicksGitHub_SoTheNextKiloSyncKeepsItEnabled()
+    {
+        using var t = new TempDir();
+        using var api = new FakeGitHubApi(_ => (200, """{"login":"octo"}""", "repo"));
+        var kilo = t.File("kilo.json");
+        var vm = ReviewFixTests.VmWithCatalog(kiloPath: kilo);
+        vm.UseGitHubService(new GitHubAuthService(new FakeUserEnvironment(), new KiloSyncService(null),
+                                                  new OpenCodeSyncService(), new FakeClaudeCli(), new HttpClient(), api.Url));
+        vm.GitHubToken = ReviewFixTests.Token;
+        vm.GitHubKilo = true;
+
+        vm.AddGitHubAuthCommand.Execute(null);
+        for (var i = 0; i < 100 && (vm.GitHubBusy || vm.GitHubResult is "" or "Working…"); i++)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            await Task.Delay(50);
+        }
+
+        Assert.True(vm.McpServers.Single(o => o.Id == "github").IsEnabled, vm.GitHubResult);
+        Assert.Contains("Agent tools: GitHub is now ticked", vm.GitHubResult);
+        Assert.True(ReviewFixTests.GitHubEntry(kilo)!["enabled"]!.GetValue<bool>());
+
+        // What a model load (or "Apply tools to Kilo now") writes next.
+        var r = new KiloSyncService(null).ApplyFeatures(kilo, ReviewFixTests.FeaturesFrom(vm));
+        Assert.True(r.Ok, r.Message);
+        Assert.True(ReviewFixTests.GitHubEntry(kilo)!["enabled"]!.GetValue<bool>());
+    }
+
+    // ---- Coding agents (from AgentSelectionTests; [AvaloniaFact] tests must share this class) ----
+
+    // ---- Load ---------------------------------------------------------------------------
+
+    [AvaloniaFact]   // logging posts to the UI dispatcher
+    public async Task Load_ListsOnlyPickedAgents_AndSkipsTheOnesUnticked()
+    {
+        using var t = new TempDir();
+        var openCode = t.File("opencode.json");
+        var kilo = t.File("kilo.json");
+        var claude = t.File("settings.json");
+        IReadOnlyList<AgentSyncTarget>? offered = null;
+
+        var vm = new MainViewModel
+        {
+            UseOpenCode = true, OpenCodePath = openCode,
+            UseKilo = true, KiloPath = kilo,
+            UseClaudeCode = false, ClaudeCodePath = claude,           // has a path but is not picked
+            ChooseAgentSyncs = targets =>
+            {
+                offered = targets;
+                return Task.FromResult<IReadOnlyCollection<AgentClient>>(new[] { AgentClient.OpenCode });   // untick Kilo
+            }
+        };
+
+        await vm.SyncAgentsAfterLoadAsync(AgentSelectionTests.Profile(), isServing: () => true);
+
+        Assert.NotNull(offered);
+        Assert.Equal(new[] { AgentClient.OpenCode, AgentClient.Kilo }, offered!.Select(o => o.Client));
+        Assert.True(File.Exists(openCode));
+        Assert.Contains("test-model", File.ReadAllText(openCode));
+        Assert.False(File.Exists(kilo));
+        Assert.False(File.Exists(claude));
+        Assert.Equal("Skipped for this load", vm.KiloStatus);
+    }
+
+    [AvaloniaFact]   // logging posts to the UI dispatcher
+    public async Task Load_SkipAll_ChangesNoFile()
+    {
+        using var t = new TempDir();
+        var openCode = t.File("opencode.json");
+        var vm = new MainViewModel
+        {
+            UseOpenCode = true, OpenCodePath = openCode,
+            ChooseAgentSyncs = _ => Task.FromResult<IReadOnlyCollection<AgentClient>>(new List<AgentClient>())
+        };
+
+        await vm.SyncAgentsAfterLoadAsync(AgentSelectionTests.Profile(), isServing: () => true);
+
+        Assert.False(File.Exists(openCode));
+        Assert.Equal("Skipped for this load", vm.OpenCodeStatus);
+    }
+
+    [AvaloniaFact]   // logging posts to the UI dispatcher
+    public async Task Load_WithNoAgentPicked_AsksNothing()
+    {
+        var asked = false;
+        var vm = new MainViewModel
+        {
+            OpenCodePath = "o.json", KiloPath = "k.json", ClaudeCodePath = "s.json",
+            ChooseAgentSyncs = _ =>
+            {
+                asked = true;
+                return Task.FromResult<IReadOnlyCollection<AgentClient>>(new List<AgentClient>());
+            }
+        };
+
+        await vm.SyncAgentsAfterLoadAsync(AgentSelectionTests.Profile(), isServing: () => true);
+
+        Assert.False(asked);
+    }
+
+    // ---- Setup window -------------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void Setup_ShowsAPathBoxOnlyForPickedAgents()
+    {
+        var vm = new MainViewModel { UseClaudeCode = true };
+        var win = new SetupWindow(vm) { Width = 1000, Height = 1200 };
+        win.Show();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        // OpenCode, Claude Code and Kilo each have one path box with this watermark.
+        var pathBoxes = win.GetVisualDescendants().OfType<TextBox>().Where(b => b.Watermark is "Blank: off").ToList();
+        Assert.Equal(3, pathBoxes.Count);
+        Assert.Single(pathBoxes, b => b.IsEffectivelyVisible);
+
+        vm.UseKilo = true;
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal(2, pathBoxes.Count(b => b.IsEffectivelyVisible));
+
+        win.Close();
     }
 }

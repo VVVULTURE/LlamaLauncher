@@ -125,12 +125,13 @@ public sealed partial class MainViewModel
         DeleteGitHubTokenCommand?.RaiseCanExecuteChanged();
     }
 
+    /// <summary>The ticked tools, leaving out any coding agent not picked in Setup.</summary>
     private HashSet<GitHubAuthService.Tool> GitHubTargets()
     {
         var set = new HashSet<GitHubAuthService.Tool>();
-        if (GitHubKilo) set.Add(GitHubAuthService.Tool.Kilo);
-        if (GitHubOpenCode) set.Add(GitHubAuthService.Tool.OpenCode);
-        if (GitHubClaude) set.Add(GitHubAuthService.Tool.ClaudeCode);
+        if (GitHubKilo && UseKilo) set.Add(GitHubAuthService.Tool.Kilo);
+        if (GitHubOpenCode && UseOpenCode) set.Add(GitHubAuthService.Tool.OpenCode);
+        if (GitHubClaude && UseClaudeCode) set.Add(GitHubAuthService.Tool.ClaudeCode);
         return set;
     }
 
@@ -266,9 +267,9 @@ public sealed partial class MainViewModel
             return null;
 
         var stillUsing = new List<string>();
-        if (!string.IsNullOrWhiteSpace(KiloPath) && !removed.Contains(GitHubAuthService.Tool.Kilo))
+        if (KiloReady && !removed.Contains(GitHubAuthService.Tool.Kilo))
             stillUsing.Add("Kilo");
-        if (!string.IsNullOrWhiteSpace(OpenCodePath) && !removed.Contains(GitHubAuthService.Tool.OpenCode))
+        if (OpenCodeReady && !removed.Contains(GitHubAuthService.Tool.OpenCode))
             stillUsing.Add("OpenCode");
 
         if (stillUsing.Count == 0)

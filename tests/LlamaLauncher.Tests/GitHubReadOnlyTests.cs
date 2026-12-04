@@ -170,7 +170,7 @@ public class GitHubReadOnlyTests
     {
         using var api = OkApi();
         var (svc, env, _) = Make(api);
-        var vm = new MainViewModel { GitHubKilo = true };
+        var vm = new MainViewModel { GitHubKilo = true, UseKilo = true };
 
         vm.UseGitHubService(svc);
         Assert.False(vm.AddGitHubAuthCommand.CanExecute(null));

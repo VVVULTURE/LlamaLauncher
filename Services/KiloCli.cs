@@ -54,17 +54,21 @@ public class KiloCli
     // ---- Locating ------------------------------------------------------------
 
     /// <summary>
-    /// Finds the real executable. The npm shim (<c>kilo.cmd</c>) needs <c>node</c> on PATH, which a
-    /// desktop app may not inherit, so on Windows the native binary the npm package ships is used.
+    /// Finds the real executable. Searched in order: <c>kilo</c> on PATH (including the user and
+    /// machine PATH on Windows, so an install made after LlamaLauncher started is found), the
+    /// standalone installer's <c>~/.kilo/bin</c>, then the native binary inside an npm global install.
+    /// The npm shim (<c>kilo.cmd</c>) needs <c>node</c> on PATH, which a desktop app may not inherit,
+    /// so on Windows the native <c>kilo.exe</c> the npm package ships is used instead of the shim.
     /// </summary>
     internal static string? Locate()
     {
-        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        var dirs = path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var dirs = CommandLocator.SearchDirectories();
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var standalone = string.IsNullOrEmpty(home) ? null : Path.Combine(home, ".kilo", "bin");
 
         if (!OperatingSystem.IsWindows())
         {
-            foreach (var dir in dirs)
+            foreach (var dir in dirs.Append(standalone ?? string.Empty).Where(d => d.Length > 0))
             {
                 var candidate = Path.Combine(dir, "kilo");
                 if (File.Exists(candidate)) return candidate;
@@ -72,8 +76,8 @@ public class KiloCli
             return null;
         }
 
-        // 1) A real kilo.exe on PATH (a standalone install).
-        foreach (var dir in dirs)
+        // 1) A real kilo.exe on PATH, or from the standalone installer.
+        foreach (var dir in dirs.Append(standalone ?? string.Empty).Where(d => d.Length > 0))
         {
             var exe = Path.Combine(dir, "kilo.exe");
             if (File.Exists(exe)) return exe;
@@ -88,7 +92,14 @@ public class KiloCli
 
         foreach (var npm in npmDirs)
         {
-            var scope = Path.Combine(npm, "node_modules", "@kilocode", "cli", "node_modules", "@kilocode");
+            var modules = Path.Combine(npm, "node_modules");
+            // The platform package is normally nested inside @kilocode/cli, but npm can hoist it.
+            var scopes = new[]
+            {
+                Path.Combine(modules, "@kilocode", "cli", "node_modules", "@kilocode"),
+                Path.Combine(modules, "@kilocode")
+            };
+            foreach (var scope in scopes)
             foreach (var pkg in new[] { "cli-windows-x64", "cli-windows-arm64", "cli-windows-x64-baseline" })
             {
                 var exe = Path.Combine(scope, pkg, "bin", "kilo.exe");

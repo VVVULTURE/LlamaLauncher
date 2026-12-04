@@ -9,7 +9,7 @@ against, and what is not covered. Every claim carries one of the status labels i
 
 | | |
 |---|---|
-| Kilo | **CLI `@kilocode/cli` 7.8.40** (a descendant of OpenCode), the version installed on the development machine |
+| Kilo | **CLI `@kilocode/cli` 7.8.40** (a descendant of OpenCode), the version installed on the development machine. The compatibility fixes of 2026-12-03 were checked against the **7.8.43** source. |
 | LlamaLauncher base | v2.8 source (`LlamaLauncher-main.zip`) |
 | Runtime | .NET 8, Avalonia 11.2.1 |
 
@@ -22,12 +22,19 @@ here is verified against it. Other Kilo versions are untested; see [Limitations]
    provider into the Kilo config (`@ai-sdk/openai-compatible`, `http://<host>:<port>/v1`) with the
    profile alias as a model, `tool_call: true`, and `limit.context` / `limit.output`
    (output = context / 4, clamped to 4,096 to 32,768, an existing user value is kept). With
-   *Set the model and context…* on, `model` and `small_model` point at it.
+   *Set the model and context…* on, `model` and `small_model` point at it, and so does
+   `agent.<name>.model` for Kilo's primary agents (code, plan, ask, debug, orchestrator); see
+   [Why agent models are set](#why-agent-models-are-set). LlamaLauncher's own provider also gets
+   `options.timeout: false` unless a timeout is already set (see [Request timeout](#request-timeout)).
 2. **Vision.** `attachment` and `modalities.input` follow the profile's image-input setting.
 3. **MCP servers.** The same ten curated servers as OpenCode (the **Agent tools** list). Checked
    ones are added or enabled, unchecked ones are disabled and never deleted. Both Kilo layouts
    are handled (see [Config layouts](#config-layouts)). Environment references stay as
-   `{env:NAME}`; secrets are never resolved into the file.
+   `{env:NAME}`; secrets are never resolved into the file. When Kilo runs on this PC (the config
+   is not inside `\\wsl$` / `\\wsl.localhost`), the result message warns about ticked local servers
+   whose command (`roslyn-mcp`, `dnx`, `npx`) is not on the PATH a new terminal gets, and about the
+   GitHub server when `GITHUB_PERSONAL_ACCESS_TOKEN` is not set. Kilo lists those servers as
+   *failed*. This is a check made while writing, not a live status display.
 4. **YOLO-DANGEROUS** (off by default, asks for confirmation). Writes a `permission` block setting
    every Kilo permission name to `allow`. Unchecking removes the block only if it is still exactly
    the YOLO block.
@@ -45,13 +52,51 @@ here is verified against it. Other Kilo versions are untested; see [Limitations]
 
 | What | Where |
 |---|---|
-| Kilo config LlamaLauncher edits | The path in **Setup → Kilo**. *Use default* resolves: `KILO_CONFIG_DIR`, else `XDG_CONFIG_HOME/kilo`, else `~/.config/kilo`. In that folder `kilo.json` is preferred, then `kilo.jsonc`, else a new `kilo.json`. |
+| Kilo config LlamaLauncher edits | The path in **Setup → Kilo**. *Use default* resolves: `KILO_CONFIG_DIR`, else `XDG_CONFIG_HOME/kilo`, else `~/.config/kilo`. In that folder it picks the existing file Kilo loads **last** (so its values win); with none, a new `kilo.jsonc` in the global folder (the name Kilo creates itself) or `kilo.json` in a `KILO_CONFIG_DIR`. |
 | LlamaLauncher settings | `llama-models.json` (see README, *Where settings are stored*). New fields: `KiloConfigPath`, `SyncKiloOnLoad` (default on), `KiloYoloDangerous`, `KiloPermissions`. |
 | Backups | `<config>.llamalauncher.bak` (the original, made once, before the first change) and `<config>.llamalauncher.prev` (the file as it was before the latest write). |
 
-Kilo merges several config files; `KILO_CONFIG_DIR` is one extra directory in that chain. A
-project-level `.kilo/kilo.jsonc` can still override what LlamaLauncher writes globally. The sync
-is blank-path = off, like the other two tools.
+Kilo merges several config files, and a later file overrides the keys of an earlier one. Load
+order, from Kilo 7.8.43's config loader (`packages/opencode/src/config/config.ts`):
+
+| Folder | Files, in load order (last wins) |
+|---|---|
+| Global (`~/.config/kilo`) | `config.json`, `kilo.json`, `kilo.jsonc`, `opencode.json`, `opencode.jsonc` |
+| `KILO_CONFIG_DIR`, `.kilo`, `.kilocode` | `kilo.jsonc`, `kilo.json`, `opencode.jsonc`, `opencode.json` |
+
+`KILO_CONFIG_DIR` loads after the global folder. The two folders use opposite orders for
+`kilo.json` / `kilo.jsonc`. Earlier versions of LlamaLauncher assumed `kilo.json` always wins and
+preferred it, but in the global folder `kilo.jsonc` (which Kilo creates and writes to itself)
+loads later. A `model` or `mcp` key there silently replaced LlamaLauncher's. Every sync now names
+any later file that sets `model`, `small_model`, `provider`, `agent`, `mcp` or `permission`
+(*"WARNING: Kilo loads … after this file"*). A project-level `.kilo/kilo.jsonc` can still override
+the global file and is not checked, because it depends on the folder Kilo starts in. The sync is
+blank-path = off, like the other two tools.
+
+## Why agent models are set
+
+Kilo's TUI chooses the model for the current agent in this order (`packages/tui/src/context/local.tsx`,
+Kilo 7.8.43): a model picked in this session, then the agent's `model` from the config, then the
+model **remembered from the last time a model was picked for that agent** (saved in Kilo's
+`model.json` state file), and only then the top-level `model`. So once a model was picked in Kilo
+(a Kilo gateway model, or an earlier local one), writing only the top-level `model` changed
+nothing. Kilo kept talking to the remembered model, and llama-server never saw a request.
+
+LlamaLauncher therefore sets `agent.<name>.model` for code, plan, ask, debug and orchestrator. When
+an agent has a configured model, Kilo keeps an in-session pick for that session only and does not
+save it, so switching models inside Kilo still works. An agent whose model you set to another
+provider (for example `anthropic/...`) is left alone and named in the result message. An agent
+marked disabled is skipped. An existing `build` entry is updated instead of adding `code`, because
+Kilo renames `build` to `code` and two entries would overwrite each other. Subagents (general,
+explore) follow the agent that starts them; title and summary use `small_model`.
+
+## Request timeout
+
+Kilo aborts a request when no response byte arrives within `options.timeout` (default 300,000 ms).
+llama-server sends nothing until it has processed the prompt, and a long agent context on a local GPU
+can take longer than five minutes. That shows up as a request with prompt processing and no output.
+LlamaLauncher's own provider gets `"timeout": false`. A timeout you set yourself, and providers you
+created, are not changed.
 
 ## Config layouts
 
@@ -132,7 +177,9 @@ The test project additionally uses xUnit 2.9.2 and Avalonia.Headless.XUnit 11.2.
 | "Kilo CLI not found; config was not validated" | Kilo isn't on `PATH` and not in the npm global folder. The config is still written. |
 | "Unrecognized key …" | Kilo rejected the config; nothing was written. The message names the key. |
 | "uses the newer `providers` layout" | The file only has `providers`; Kilo 7.8.40 rejects that key. Convert it to `provider`, or leave Kilo sync off. |
-| Kilo ignores the new model | Restart Kilo; check a project `.kilo/kilo.jsonc` isn't overriding `model`. |
+| Kilo ignores the new model / llama-server gets no request | Restart Kilo. Look for a *"WARNING: Kilo loads … after this file"* line in the log: a later file (often `kilo.jsonc`) sets `model`; use *Use default*. Check a project `.kilo/kilo.jsonc` and any agent named in *"except ones you set to another model"*. |
+| A request shows prompt processing, then nothing | Older configs: Kilo's 5-minute first-byte timeout; load the model again so `timeout: false` is written. A thinking model can also spend its whole `limit.output` thinking; Kilo then warns that the response may be incomplete. |
+| MCP servers listed as *failed* | The sync log names ticked servers whose command is missing on this PC (`roslyn-mcp`, `dnx` needs the .NET 10 SDK, `npx` needs Node.js) and a missing `GITHUB_PERSONAL_ACCESS_TOKEN`. A terminal opened before a tool or variable was added does not see it: open a new one. First runs of `npx` servers download packages and can exceed the timeout once. |
 | Setup path not what Kilo reads | You set `KILO_CONFIG_DIR`; use *Use default* so both agree. |
 | Restore a previous state | Copy `<config>.llamalauncher.bak` (original) or `.prev` (before last write) back. |
 
@@ -165,6 +212,9 @@ Labels: **Verified (real Kilo)** = run against the installed Kilo 7.8.40;
 | Kilo VS Code extension | **Unsupported** | not the installed product |
 | Linux / macOS | **Not tested** | |
 | Other Kilo versions | **Unverified** | |
+| Config load order, agent model precedence, `options.timeout`, MCP schema and Windows `npx` spawning (via `cross-spawn` in MCP SDK 1.32.1) | Verified (Kilo 7.8.43 **source review**) | Read from the tagged source on 2026-12-03; not run against a real Kilo binary |
+| Agent models, timeout, file precedence, shadow warning, MCP warnings | Verified (automated) | `KiloCompatibilityTests`, `KiloSyncServiceTests.DefaultPath` |
+| Kilo accepts `agent.<name>.model` and `options.timeout: false` from `kilo config check` | **Not tested** | rerun `KiloRealCliTests` on a machine with Kilo |
 
 ### Regression of existing tools
 

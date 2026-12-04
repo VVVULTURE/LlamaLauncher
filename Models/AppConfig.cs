@@ -11,6 +11,19 @@ public sealed class AppConfig
     public string LlamaServerPath { get; set; } = @"C:\llama\llama-server.exe";
     public string ModelsFolder { get; set; } = @"C:\llama\models";
 
+    /// <summary>
+    /// Whether this machine uses OpenCode and LlamaLauncher should manage its config. When false,
+    /// Setup hides the OpenCode path, loading a model never asks about OpenCode, and the main
+    /// window hides its status. Null in configs written before 2.3: read as "a path is set".
+    /// </summary>
+    public bool? UseOpenCode { get; set; }
+
+    /// <summary>Whether this machine uses Claude Code (see <see cref="UseOpenCode"/>).</summary>
+    public bool? UseClaudeCode { get; set; }
+
+    /// <summary>Whether this machine uses Kilo (see <see cref="UseOpenCode"/>).</summary>
+    public bool? UseKilo { get; set; }
+
     /// <summary>Path to the OpenCode config to keep in sync. Empty disables syncing.</summary>
     public string OpenCodePath { get; set; } = string.Empty;
 

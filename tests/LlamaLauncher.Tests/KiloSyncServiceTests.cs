@@ -559,7 +559,46 @@ public class KiloSyncServiceTests
             Assert.Equal(t.File("kilo.jsonc"), KiloSyncService.DefaultConfigPath());     // only .jsonc exists
 
             t.Write("kilo.json", "{}");
-            Assert.Equal(t.File("kilo.json"), KiloSyncService.DefaultConfigPath());      // loads after .jsonc
+            Assert.Equal(t.File("kilo.json"), KiloSyncService.DefaultConfigPath());      // loads after .jsonc here
+        }
+
+        [Fact]
+        public void GlobalDir_PicksTheFileKiloLoadsLast()
+        {
+            using var t = new TempDir();
+            Environment.SetEnvironmentVariable("KILO_CONFIG_DIR", null);
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", t.Path);
+            var dir = Path.Combine(t.Path, "kilo");
+
+            t.Write(Path.Combine("kilo", "kilo.json"), "{}");
+            Assert.Equal(Path.Combine(dir, "kilo.json"), KiloSyncService.DefaultConfigPath());
+
+            // In the global folder kilo.jsonc loads after kilo.json, so its values win.
+            t.Write(Path.Combine("kilo", "kilo.jsonc"), "{}");
+            Assert.Equal(Path.Combine(dir, "kilo.jsonc"), KiloSyncService.DefaultConfigPath());
+
+            t.Write(Path.Combine("kilo", "opencode.jsonc"), "{}");
+            Assert.Equal(Path.Combine(dir, "opencode.jsonc"), KiloSyncService.DefaultConfigPath());
+        }
+
+        [Fact]
+        public void GlobalKiloJson_ShadowedByKiloJsonc_IsReportedWithTheKeys()
+        {
+            using var t = new TempDir();
+            Environment.SetEnvironmentVariable("KILO_CONFIG_DIR", null);
+            var json = t.Write("kilo.json", "{}");
+            t.Write("kilo.jsonc", """
+            // written by Kilo
+            { "model": "kilo/some-cloud-model", "mcp": { "x": { "type": "local", "command": ["x"] } }, "theme": "dark", }
+            """);
+
+            var r = new KiloSyncService(null, _ => true, _ => true).Sync(json, "qwen", "n", 32768, "127.0.0.1", 8080);
+
+            Assert.True(r.Ok, r.Message);
+            Assert.Contains("WARNING: Kilo loads", r.Message);
+            Assert.Contains("kilo.jsonc (model, mcp)", r.Message);
+            Assert.DoesNotContain("theme", r.Message);
+            Assert.Empty(KiloSyncService.ShadowingFiles(t.File("kilo.jsonc")));     // nothing loads after it here
         }
 
         [Fact]
@@ -568,7 +607,8 @@ public class KiloSyncServiceTests
             using var t = new TempDir();
             Environment.SetEnvironmentVariable("KILO_CONFIG_DIR", null);
             Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", t.Path);
-            Assert.Equal(Path.Combine(t.Path, "kilo", "kilo.json"), KiloSyncService.DefaultConfigPath());
+            // A new global file is kilo.jsonc, the name Kilo creates there itself.
+            Assert.Equal(Path.Combine(t.Path, "kilo", "kilo.jsonc"), KiloSyncService.DefaultConfigPath());
 
             Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", null);
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

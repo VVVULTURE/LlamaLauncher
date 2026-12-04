@@ -241,6 +241,13 @@ Profiles that point at the **same** `.gguf` with different context/KV settings
 
 ## Notes
 
+- **Coding agents:** at the top of **⚙ Setup**, switch on only the agents you use
+  (OpenCode, Claude Code, Kilo). An agent that is switched off has no path field in
+  Setup, no status row on the main window, no GitHub tick box, and is never offered
+  when a model loads; its file is left exactly as it is. Configs from earlier versions
+  keep every agent that already had a path. When a model loads, an *Update coding
+  agents?* dialog lists the picked agents with a tick box each: untick any to skip it
+  for that load, or press **Skip all** to change no agent config.
 - **OpenCode context sync:** set the *opencode.json* path in **⚙ Setup** and keep
   *Sync context on load* checked. Loading a profile rewrites
   `provider.*.models.<alias>.limit.context` in that file to the profile's context

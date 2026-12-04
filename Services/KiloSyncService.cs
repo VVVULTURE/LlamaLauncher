@@ -56,41 +56,189 @@ public sealed class KiloSyncService
     };
 
     private readonly KiloCli? _cli;
+    private readonly Func<string, bool> _commandExists;
+    private readonly Func<string, bool> _environmentVariableSet;
 
     /// <param name="cli">Validates candidates with Kilo itself; null skips that check.</param>
-    public KiloSyncService(KiloCli? cli = null) => _cli = cli;
+    public KiloSyncService(KiloCli? cli = null)
+        : this(cli, CommandLocator.Exists, CommandLocator.EnvironmentVariableSet)
+    {
+    }
+
+    /// <summary>Lets tests decide which commands and environment variables exist.</summary>
+    internal KiloSyncService(KiloCli? cli, Func<string, bool> commandExists, Func<string, bool> environmentVariableSet)
+    {
+        _cli = cli;
+        _commandExists = commandExists;
+        _environmentVariableSet = environmentVariableSet;
+    }
 
     // ---- Where the config lives ----------------------------------------------------
 
     /// <summary>
-    /// The file Kilo reads that LlamaLauncher should edit. Follows Kilo's own lookup (verified on
-    /// 7.8.40 via its <c>/config/sources</c> API): <c>KILO_CONFIG_DIR</c> is an extra directory
-    /// loaded after the global one, so it wins when set; otherwise the global directory is
-    /// <c>$XDG_CONFIG_HOME/kilo</c> or <c>~/.config/kilo</c>. In a directory an existing
-    /// <c>kilo.json</c> is preferred (it loads after <c>kilo.jsonc</c>), then <c>kilo.jsonc</c>;
-    /// a new file is created as <c>kilo.json</c>.
+    /// The file Kilo reads that LlamaLauncher should edit: the one whose values win. When
+    /// <c>KILO_CONFIG_DIR</c> is set, that directory is loaded after the global one, so it is used;
+    /// otherwise the global directory is <c>$XDG_CONFIG_HOME/kilo</c> or <c>~/.config/kilo</c>.
+    /// Within a directory the file Kilo loads last wins (see <see cref="LoadOrder"/>); with none, a
+    /// new file is created under the name Kilo itself would use.
     /// </summary>
     public static string DefaultConfigPath()
     {
-        var dir = Environment.GetEnvironmentVariable("KILO_CONFIG_DIR");
-        if (string.IsNullOrWhiteSpace(dir))
-        {
-            var xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
-            var baseDir = !string.IsNullOrWhiteSpace(xdg)
-                ? xdg
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
-            dir = Path.Combine(baseDir, "kilo");
-        }
-        return PickFile(dir.Trim());
+        var configDir = KiloConfigDirFromEnvironment();
+        if (configDir is not null)
+            return PickFile(configDir, isConfigDir: true);
+        return PickFile(GlobalConfigDir(), isConfigDir: false);
     }
 
-    internal static string PickFile(string dir)
+    /// <summary><c>$XDG_CONFIG_HOME/kilo</c>, else <c>~/.config/kilo</c> (Kilo's Global.Path.config).</summary>
+    internal static string GlobalConfigDir()
     {
-        var json = Path.Combine(dir, "kilo.json");
-        if (File.Exists(json)) return json;
-        var jsonc = Path.Combine(dir, "kilo.jsonc");
-        if (File.Exists(jsonc)) return jsonc;
-        return json;
+        var xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+        var baseDir = !string.IsNullOrWhiteSpace(xdg)
+            ? xdg.Trim()
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
+        return Path.Combine(baseDir, "kilo");
+    }
+
+    private static string? KiloConfigDirFromEnvironment()
+    {
+        var dir = Environment.GetEnvironmentVariable("KILO_CONFIG_DIR");
+        if (string.IsNullOrWhiteSpace(dir) && OperatingSystem.IsWindows())
+            dir = Environment.GetEnvironmentVariable("KILO_CONFIG_DIR", EnvironmentVariableTarget.User);
+        return string.IsNullOrWhiteSpace(dir) ? null : dir.Trim();
+    }
+
+    /// <summary>
+    /// The config files Kilo reads from one directory, in load order: a later file overrides the
+    /// keys of an earlier one. Taken from Kilo 7.8.43's config loader. The global directory loads
+    /// <c>config.json</c>, <c>kilo.json</c>, <c>kilo.jsonc</c>, <c>opencode.json</c>,
+    /// <c>opencode.jsonc</c>; a <c>KILO_CONFIG_DIR</c>, <c>.kilo</c> or <c>.kilocode</c> directory
+    /// loads <c>kilo.jsonc</c>, <c>kilo.json</c>, <c>opencode.jsonc</c>, <c>opencode.json</c>.
+    /// </summary>
+    internal static IReadOnlyList<string> LoadOrder(bool isConfigDir) => isConfigDir
+        ? ["kilo.jsonc", "kilo.json", "opencode.jsonc", "opencode.json"]
+        : ["config.json", "kilo.json", "kilo.jsonc", "opencode.json", "opencode.jsonc"];
+
+    /// <summary>True for a directory Kilo reads with the <see cref="LoadOrder"/> of a config dir.</summary>
+    internal static bool IsConfigDir(string dir)
+    {
+        var trimmed = dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (trimmed.EndsWith(".kilo", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.EndsWith(".kilocode", StringComparison.OrdinalIgnoreCase))
+            return true;
+        var env = KiloConfigDirFromEnvironment();
+        return env is not null && SamePath(env, trimmed);
+    }
+
+    /// <summary>
+    /// The existing file in <paramref name="dir"/> that Kilo loads last (its values win). With none,
+    /// the last Kilo-named file in the order: <c>kilo.jsonc</c> in the global directory (what Kilo
+    /// creates there itself), <c>kilo.json</c> in a config dir.
+    /// </summary>
+    internal static string PickFile(string dir, bool isConfigDir)
+    {
+        var order = LoadOrder(isConfigDir);
+        for (var i = order.Count - 1; i >= 0; i--)
+        {
+            var candidate = Path.Combine(dir, order[i]);
+            if (File.Exists(candidate)) return candidate;
+        }
+        return Path.Combine(dir, isConfigDir ? "kilo.json" : "kilo.jsonc");
+    }
+
+    /// <summary>Kept for callers that only know a directory: treats it as Kilo would.</summary>
+    internal static string PickFile(string dir) => PickFile(dir, IsConfigDir(dir));
+
+    private static bool SamePath(string a, string b)
+    {
+        try
+        {
+            return string.Equals(Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                                 Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Top-level keys LlamaLauncher writes; a later file that sets one of them overrides it.</summary>
+    private static readonly string[] ManagedKeys = ["model", "small_model", "provider", "agent", "mcp", "permission"];
+
+    /// <summary>
+    /// Files Kilo loads after <paramref name="configPath"/> that set any key LlamaLauncher writes, so
+    /// their values win over this file's. Covers later files in the same directory and, for the
+    /// global directory, a <c>KILO_CONFIG_DIR</c>. Returns "file (keys)" lines; empty when none.
+    /// Project-level <c>.kilo</c> folders are not checked: they depend on where Kilo is started.
+    /// </summary>
+    internal static IReadOnlyList<string> ShadowingFiles(string configPath)
+    {
+        var result = new List<string>();
+        string dir, name;
+        try
+        {
+            dir = Path.GetDirectoryName(Path.GetFullPath(configPath)) ?? string.Empty;
+            name = Path.GetFileName(configPath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return result;
+        }
+        if (dir.Length == 0) return result;
+
+        var isConfigDir = IsConfigDir(dir);
+        var order = LoadOrder(isConfigDir);
+        var index = -1;
+        for (var i = 0; i < order.Count; i++)
+            if (string.Equals(order[i], name, StringComparison.OrdinalIgnoreCase)) index = i;
+
+        var later = new List<string>();
+        if (index >= 0)
+            for (var i = index + 1; i < order.Count; i++)
+                later.Add(Path.Combine(dir, order[i]));
+
+        // KILO_CONFIG_DIR loads after the global directory.
+        var envDir = KiloConfigDirFromEnvironment();
+        if (!isConfigDir && envDir is not null && !SamePath(envDir, dir))
+            later.AddRange(LoadOrder(isConfigDir: true).Select(f => Path.Combine(envDir, f)));
+
+        foreach (var file in later)
+        {
+            if (!File.Exists(file)) continue;
+            var keys = ManagedKeysIn(file);
+            if (keys.Count > 0)
+                result.Add($"{file} ({string.Join(", ", keys)})");
+        }
+        return result;
+    }
+
+    private static List<string> ManagedKeysIn(string file)
+    {
+        try
+        {
+            var text = File.ReadAllText(file);
+            if (string.IsNullOrWhiteSpace(text)) return [];
+            var node = JsonNode.Parse(text, documentOptions: new JsonDocumentOptions
+            {
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true
+            });
+            return node is JsonObject obj ? ManagedKeys.Where(obj.ContainsKey).ToList() : [];
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>A warning for the result message when later files override this one, or empty.</summary>
+    private static string ShadowNote(string configPath)
+    {
+        var shadows = ShadowingFiles(configPath);
+        if (shadows.Count == 0) return string.Empty;
+        return "; WARNING: Kilo loads " + string.Join(" and ", shadows) + " after this file, so those values win. " +
+               "Point Setup > Kilo at the last of them (Use default picks it), or remove the keys there";
     }
 
     // ---- Public operations -----------------------------------------------------------
@@ -122,7 +270,8 @@ public sealed class KiloSyncService
 
         var plan = new YoloPlan();
         if (features is not null)
-            note += "; " + ApplyFeatures(root, features, configPath, plan);
+            note += "; " + ApplyFeatures(root, features, configPath, plan) + McpWarnings(features, configPath);
+        note += ShadowNote(configPath);
 
         return Commit(configPath, root, original, existed, lenient, note, plan);
     }
@@ -138,7 +287,7 @@ public sealed class KiloSyncService
         var original = root.DeepClone();
 
         var plan = new YoloPlan();
-        var note = ApplyFeatures(root, features, configPath, plan);
+        var note = ApplyFeatures(root, features, configPath, plan) + McpWarnings(features, configPath) + ShadowNote(configPath);
         return Commit(configPath, root, original, existed, lenient, note, plan);
     }
 
@@ -164,7 +313,7 @@ public sealed class KiloSyncService
             return new Result(true, false, "No Kilo config yet, so there is no GitHub server to remove.");
 
         var original = root.DeepClone();
-        var note = remove ? GitHubMcp.Remove(root) : GitHubMcp.Apply(root, readOnly, out _);
+        var note = (remove ? GitHubMcp.Remove(root) : GitHubMcp.Apply(root, readOnly, out _)) + ShadowNote(configPath);
         return Commit(configPath, root, original, existed, lenient, note);
     }
 
@@ -257,6 +406,10 @@ public sealed class KiloSyncService
             created = true;
         }
 
+        // Local prompt processing of a long context can take longer than Kilo's 5-minute wait for
+        // the first response byte; on LlamaLauncher's own provider that wait is turned off.
+        var timeoutNote = DisableFirstByteTimeout(providers, foundProvider);
+
         // 3) Point Kilo at this model.
         var activeNote = string.Empty;
         if (switchActiveModel && foundProvider is not null)
@@ -264,7 +417,7 @@ public sealed class KiloSyncService
             var qualified = $"{foundProvider}/{alias}";
             root["model"] = qualified;
             root["small_model"] = qualified;
-            activeNote = $"; active model -> {qualified}";
+            activeNote = $"; active model -> {qualified}" + PinAgentModels(root, qualified, foundProvider);
         }
 
         var verb = created ? (fileExisted ? "Added" : "Created Kilo config and added") : "Updated";
@@ -275,8 +428,84 @@ public sealed class KiloSyncService
             null => string.Empty
         };
         var urlNote = string.Join("", urlNotes.Where(n => n.Length > 0).Select(n => "; " + n));
-        note = $"{verb} \"{alias}\" (context {context}){visionNote}{activeNote}{urlNote}";
+        note = $"{verb} \"{alias}\" (context {context}){visionNote}{activeNote}{urlNote}{timeoutNote}";
         return true;
+    }
+
+    /// <summary>
+    /// Kilo's primary agents (the ones its agent switcher offers). Kilo maps the older "build" key to
+    /// "code". Subagents (general, explore) follow the model of the agent that starts them, and the
+    /// title and summary agents use <c>small_model</c>, so they are not listed.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> PrimaryAgents = ["code", "plan", "ask", "debug", "orchestrator"];
+
+    /// <summary>
+    /// Sets <c>agent.&lt;name&gt;.model</c> for Kilo's primary agents. Kilo's TUI saves the model last
+    /// picked for each agent and prefers that saved pick over the top-level <c>model</c>, so without
+    /// this a model chosen in Kilo earlier (a cloud model or an older local one) keeps being used and
+    /// nothing reaches llama-server. An agent model in the config comes before the saved pick, and a
+    /// pick made while Kilo runs still applies to that session. An agent whose model the user set to
+    /// another provider is left alone and named in the note; an agent marked disabled is skipped.
+    /// </summary>
+    internal static string PinAgentModels(JsonObject root, string qualified, string providerKey)
+    {
+        if (root["agent"] is JsonValue)
+            return "; agent models not set: \"agent\" is not an object";
+        if (root["agent"] is not JsonObject agents)
+        {
+            agents = new JsonObject();
+            root["agent"] = agents;
+        }
+
+        var kept = new List<string>();
+        foreach (var name in PrimaryAgents)
+        {
+            // An existing "build" entry is Kilo's code agent; adding "code" beside it would replace it.
+            var key = name == "code" && agents["code"] is null && agents["build"] is JsonObject ? "build" : name;
+
+            if (agents[key] is null)
+            {
+                agents[key] = new JsonObject { ["model"] = qualified };
+                continue;
+            }
+            if (agents[key] is not JsonObject entry) continue;
+            if (IsTrue(entry["disable"]) || IsTrue(entry["disabled"])) continue;
+
+            var current = entry["model"] is JsonValue v && v.TryGetValue<string>(out var m) ? m : null;
+            if (current is null || current.Length == 0 || IsLocalModel(current, providerKey))
+                entry["model"] = qualified;
+            else if (!string.Equals(current, qualified, StringComparison.Ordinal))
+                kept.Add($"{name} ({current})");
+        }
+
+        return kept.Count == 0
+            ? "; Kilo agents use it too"
+            : "; Kilo agents use it too, except ones you set to another model: " + string.Join(", ", kept);
+    }
+
+    private static bool IsLocalModel(string reference, string providerKey)
+        => reference.StartsWith(providerKey + "/", StringComparison.Ordinal)
+           || reference.StartsWith(ProviderId + "/", StringComparison.Ordinal);
+
+    private static bool IsTrue(JsonNode? node) => node is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
+    /// <summary>
+    /// Writes <c>options.timeout: false</c> on LlamaLauncher's own provider when the user has not set a
+    /// timeout. Kilo otherwise gives up when no response byte arrives within 5 minutes, which a large
+    /// prompt on a local GPU can exceed. A provider the user owns is not changed.
+    /// </summary>
+    private static string DisableFirstByteTimeout(JsonObject providers, string? key)
+    {
+        if (!string.Equals(key, ProviderId, StringComparison.Ordinal)) return string.Empty;
+        if (providers[ProviderId] is not JsonObject provider) return string.Empty;
+        if (provider["options"] is not JsonObject options)
+        {
+            options = new JsonObject();
+            provider["options"] = options;
+        }
+        if (options.ContainsKey("timeout")) return string.Empty;
+        options["timeout"] = false;
+        return "; request timeout off (long prompts on a local GPU can take minutes)";
     }
 
     /// <summary>Same per-response output ceiling the OpenCode and Claude Code syncs use.</summary>
@@ -334,7 +563,8 @@ public sealed class KiloSyncService
         ["options"] = new JsonObject
         {
             ["baseURL"] = baseUrl,
-            ["apiKey"] = "local"
+            ["apiKey"] = "local",
+            ["timeout"] = false
         },
         ["models"] = new JsonObject()
     };
@@ -350,6 +580,43 @@ public sealed class KiloSyncService
         var permNote = ApplyPermissions(root, features.YoloDangerous, features.Permissions, configPath, plan);
         return $"{mcpNote}; {permNote}";
     }
+
+    /// <summary>
+    /// Warnings about ticked MCP servers that Kilo will list as failed: a local server whose command
+    /// (roslyn-mcp, dnx, npx) is not installed where Kilo runs, and the GitHub server without its
+    /// token variable. Kilo starts local servers itself from its own PATH, so this checks the same
+    /// PATH a new terminal gets. When the config is inside WSL, Kilo runs there and nothing on this
+    /// PC can be checked, so no warning is given. Never reads a variable's value.
+    /// </summary>
+    internal string McpWarnings(KiloFeatures features, string configPath)
+    {
+        if (RunsInWsl(configPath)) return string.Empty;
+
+        var enabled = features.Catalog.Where(d => features.EnabledIds.Contains(d.Id)).ToList();
+        var warnings = new List<string>();
+
+        var missing = enabled
+            .Where(d => d.Transport == McpTransport.Local && d.Command.Count > 0 && !_commandExists(d.Command[0]))
+            .Select(d => $"{d.Id} needs \"{d.Command[0]}\" ({d.Requirement.TrimEnd('.')})")
+            .ToList();
+        if (missing.Count > 0)
+            warnings.Add("WARNING: Kilo cannot start these MCP servers on this PC and will list them as failed: " +
+                         string.Join("; ", missing) + ". Install what they need, or untick them under Agent tools");
+
+        if (enabled.Any(d => string.Equals(d.Id, GitHubMcp.Id, StringComparison.OrdinalIgnoreCase))
+            && !_environmentVariableSet(GitHubMcp.EnvVar))
+            warnings.Add($"WARNING: {GitHubMcp.EnvVar} is not set, so the GitHub server cannot sign in " +
+                         "(Setup > Add GitHub authentication, then restart the terminal Kilo runs in)");
+
+        return warnings.Count == 0 ? string.Empty : "; " + string.Join("; ", warnings);
+    }
+
+    /// <summary>True for a config inside a WSL distribution (\\wsl$\... or \\wsl.localhost\...).</summary>
+    internal static bool RunsInWsl(string configPath)
+        => configPath.StartsWith(@"\\wsl$\", StringComparison.OrdinalIgnoreCase)
+           || configPath.StartsWith(@"\\wsl.localhost\", StringComparison.OrdinalIgnoreCase)
+           || configPath.StartsWith("//wsl$/", StringComparison.OrdinalIgnoreCase)
+           || configPath.StartsWith("//wsl.localhost/", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// What YOLO needs done around the write: the permission block it replaces is stashed beside

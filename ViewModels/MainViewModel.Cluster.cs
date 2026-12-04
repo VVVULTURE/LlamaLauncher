@@ -158,34 +158,40 @@ public sealed partial class MainViewModel
     private string _kiloStatus = string.Empty;
     public string KiloStatus { get => _kiloStatus; private set => SetProperty(ref _kiloStatus, value); }
 
-    public bool OpenCodeOn => !string.IsNullOrWhiteSpace(OpenCodePath) && SyncOpenCode;
-    public bool ClaudeCodeOn => !string.IsNullOrWhiteSpace(ClaudeCodePath) && SyncClaudeCode;
-    public bool KiloOn => !string.IsNullOrWhiteSpace(KiloPath) && SyncKilo;
+    public bool OpenCodeOn => OpenCodeReady && SyncOpenCode;
+    public bool ClaudeCodeOn => ClaudeCodeReady && SyncClaudeCode;
+    public bool KiloOn => KiloReady && SyncKilo;
 
     private void UpdateClientStatuses()
     {
-        if (string.IsNullOrWhiteSpace(OpenCodePath)) OpenCodeStatus = "Off: set opencode.json in Setup";
+        if (!UseOpenCode) OpenCodeStatus = "Not used: pick it in Setup";
+        else if (string.IsNullOrWhiteSpace(OpenCodePath)) OpenCodeStatus = "Off: set opencode.json in Setup";
         else if (!SyncOpenCode) OpenCodeStatus = "Sync on load is off";
-        else if (string.IsNullOrEmpty(OpenCodeStatus) || OpenCodeStatus.StartsWith("Off", StringComparison.Ordinal)
-                 || OpenCodeStatus.StartsWith("Sync on load", StringComparison.Ordinal))
+        else if (string.IsNullOrEmpty(OpenCodeStatus) || IsIdleClientStatus(OpenCodeStatus))
             OpenCodeStatus = "Syncs when a model loads";
 
-        if (string.IsNullOrWhiteSpace(ClaudeCodePath)) ClaudeCodeStatus = "Off: set settings.json in Setup";
+        if (!UseClaudeCode) ClaudeCodeStatus = "Not used: pick it in Setup";
+        else if (string.IsNullOrWhiteSpace(ClaudeCodePath)) ClaudeCodeStatus = "Off: set settings.json in Setup";
         else if (!SyncClaudeCode) ClaudeCodeStatus = "Sync on load is off";
-        else if (string.IsNullOrEmpty(ClaudeCodeStatus) || ClaudeCodeStatus.StartsWith("Off", StringComparison.Ordinal)
-                 || ClaudeCodeStatus.StartsWith("Sync on load", StringComparison.Ordinal))
+        else if (string.IsNullOrEmpty(ClaudeCodeStatus) || IsIdleClientStatus(ClaudeCodeStatus))
             ClaudeCodeStatus = "Points at the model when it loads";
 
-        if (string.IsNullOrWhiteSpace(KiloPath)) KiloStatus = "Off: set the Kilo config in Setup";
+        if (!UseKilo) KiloStatus = "Not used: pick it in Setup";
+        else if (string.IsNullOrWhiteSpace(KiloPath)) KiloStatus = "Off: set the Kilo config in Setup";
         else if (!SyncKilo) KiloStatus = "Sync on load is off";
-        else if (string.IsNullOrEmpty(KiloStatus) || KiloStatus.StartsWith("Off", StringComparison.Ordinal)
-                 || KiloStatus.StartsWith("Sync on load", StringComparison.Ordinal))
+        else if (string.IsNullOrEmpty(KiloStatus) || IsIdleClientStatus(KiloStatus))
             KiloStatus = "Syncs when a model loads";
 
         OnPropertyChanged(nameof(OpenCodeOn));
         OnPropertyChanged(nameof(ClaudeCodeOn));
         OnPropertyChanged(nameof(KiloOn));
     }
+
+    /// <summary>A status written by <see cref="UpdateClientStatuses"/> itself rather than by a sync.</summary>
+    private static bool IsIdleClientStatus(string status)
+        => status.StartsWith("Off", StringComparison.Ordinal)
+           || status.StartsWith("Sync on load", StringComparison.Ordinal)
+           || status.StartsWith("Not used", StringComparison.Ordinal);
 
     // ---- Load / Stop button -------------------------------------------------------------
 

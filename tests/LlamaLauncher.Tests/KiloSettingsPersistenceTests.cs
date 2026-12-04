@@ -35,6 +35,7 @@ public class KiloSettingsPersistenceTests
         var cfg = new ConfigService(path).Load();
         Assert.Equal(string.Empty, cfg.KiloConfigPath);
         Assert.True(cfg.SyncKiloOnLoad);
+        Assert.NotEqual(true, cfg.UseKilo);                                         // no path, so not picked (null reads as not picked)
         Assert.False(cfg.KiloYoloDangerous);
         Assert.NotNull(cfg.KiloPermissions);
         Assert.Empty(cfg.KiloPermissions);

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -32,6 +34,7 @@ public partial class MainWindow : Window
         _copyCommandButton = this.FindControl<Button>("CopyCommandButton");
         DataContext = _viewModel;
         _viewModel.ConfirmConfigSync = ConfirmConfigSyncAsync;
+        _viewModel.ChooseAgentSyncs = ChooseAgentSyncsAsync;
         _viewModel.ConfirmAction = (title, message, okText) =>
             Dialogs.ConfirmAsync(_setupWindow ?? (Window)this, title, message, okText);
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
@@ -67,8 +70,8 @@ public partial class MainWindow : Window
                    "(unchecked MCP servers are disabled, not deleted). Claude Code gets the " +
                    "server URL, model name, and context window in its settings \"env\" block; " +
                    "its other settings are kept, and Restore Anthropic undoes it. Kilo gets its " +
-                   "provider, model entry, context, active model, MCP servers and tool permissions; " +
-                   "your original Kilo file is copied to a .llamalauncher.bak file first." +
+                   "provider, model entry, context, active model (for its agents too), MCP servers and tool " +
+                   "permissions; your original Kilo file is copied to a .llamalauncher.bak file first." +
                    Environment.NewLine + Environment.NewLine + paths
         };
 
@@ -114,6 +117,117 @@ public partial class MainWindow : Window
         // While Setup is open (e.g. its Claude Code "Apply"), show this over Setup, not behind it.
         await dialog.ShowDialog(_setupWindow ?? (Window)this);
         return proceed;
+    }
+
+    /// <summary>What each agent's sync rewrites, shown under its tick box when a model loads.</summary>
+    private static string DescribeAgentWrite(AgentClient client) => client switch
+    {
+        AgentClient.OpenCode =>
+            "Writes the provider, model entry, context, active model and agent-tool selections " +
+            "(unticked MCP servers are disabled, not deleted).",
+        AgentClient.ClaudeCode =>
+            "Writes the server URL, model name and context window to the settings \"env\" block; " +
+            "other settings are kept, and Restore Anthropic settings undoes it.",
+        AgentClient.Kilo =>
+            "Writes the provider, model entry, context and active model (also for Kilo's code, plan, ask, " +
+            "debug and orchestrator agents, unless you gave one another model), MCP servers and tool " +
+            "permissions; the original file is copied to a .llamalauncher.bak file first.",
+        _ => string.Empty
+    };
+
+    /// <summary>
+    /// Shown after a model loads: one tick box per coding agent that is about to be pointed at it,
+    /// all ticked. Returns the agents still ticked when the user presses Update; Skip all (or
+    /// closing the dialog) returns none, so no agent config is changed.
+    /// </summary>
+    private async Task<IReadOnlyCollection<AgentClient>> ChooseAgentSyncsAsync(IReadOnlyList<AgentSyncTarget> targets)
+    {
+        var chosen = new List<AgentClient>();
+        var boxes = new List<(AgentSyncTarget Target, CheckBox Box)>();
+
+        var update = new Button { Content = "Update selected", IsDefault = true };
+        var skip = new Button { Content = "Skip all" };
+
+        var list = new StackPanel { Spacing = 12 };
+        foreach (var target in targets)
+        {
+            var box = new CheckBox
+            {
+                IsChecked = true,
+                Content = new TextBlock { Text = target.Name, FontWeight = Avalonia.Media.FontWeight.SemiBold }
+            };
+            box.Click += (_, _) => update.IsEnabled = boxes.Any(b => b.Box.IsChecked == true);
+            boxes.Add((target, box));
+
+            var detail = new StackPanel
+            {
+                Margin = new Thickness(28, 2, 0, 0),
+                Spacing = 4,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = target.Path,
+                        TextWrapping = TextWrapping.Wrap,
+                        FontSize = 11.5,
+                        FontFamily = this.TryFindResource("MonoFont", out var mono) && mono is Avalonia.Media.FontFamily family
+                            ? family
+                            : Avalonia.Media.FontFamily.Default
+                    },
+                    new TextBlock { Text = DescribeAgentWrite(target.Client), TextWrapping = TextWrapping.Wrap, FontSize = 12 },
+                    new TextBlock { Text = target.Summary, TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.8 }
+                }
+            };
+
+            list.Children.Add(new StackPanel { Children = { box, detail } });
+        }
+
+        var dialog = new Window
+        {
+            Title = "Update coding agents?",
+            Width = 540,
+            SizeToContent = SizeToContent.Height,
+            MaxHeight = 760,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(18),
+                Spacing = 14,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        TextWrapping = TextWrapping.Wrap,
+                        Text = "The model is loaded. Tick the coding agents to point at it. " +
+                               "Unticked agents are skipped for this load and their files are not changed."
+                    },
+                    new ScrollViewer
+                    {
+                        MaxHeight = 560,
+                        VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+                        Content = list
+                    },
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Spacing = 8,
+                        Children = { skip, update }
+                    }
+                }
+            }
+        };
+
+        update.Click += (_, _) =>
+        {
+            chosen.AddRange(boxes.Where(b => b.Box.IsChecked == true).Select(b => b.Target.Client));
+            dialog.Close();
+        };
+        skip.Click += (_, _) => dialog.Close();
+
+        await dialog.ShowDialog(_setupWindow ?? (Window)this);
+        return chosen;
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
