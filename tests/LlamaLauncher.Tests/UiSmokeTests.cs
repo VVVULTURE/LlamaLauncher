@@ -154,4 +154,35 @@ public class UiSmokeTests(ITestOutputHelper output)
         Assert.DoesNotContain(token, vm.LogText);                                 // and never in the app log
         Assert.DoesNotContain(token, File.ReadAllText(t.File("kilo.json")));
     }
+
+    // Lives here rather than in ReviewFixTests: every [AvaloniaFact] must share this class so the
+    // headless UI thread is never driven by two test classes at once (xUnit runs classes in parallel).
+    [AvaloniaFact]
+    public async Task AddingGitHubAuth_TicksGitHub_SoTheNextKiloSyncKeepsItEnabled()
+    {
+        using var t = new TempDir();
+        using var api = new FakeGitHubApi(_ => (200, """{"login":"octo"}""", "repo"));
+        var kilo = t.File("kilo.json");
+        var vm = ReviewFixTests.VmWithCatalog(kiloPath: kilo);
+        vm.UseGitHubService(new GitHubAuthService(new FakeUserEnvironment(), new KiloSyncService(null),
+                                                  new OpenCodeSyncService(), new FakeClaudeCli(), new HttpClient(), api.Url));
+        vm.GitHubToken = ReviewFixTests.Token;
+        vm.GitHubKilo = true;
+
+        vm.AddGitHubAuthCommand.Execute(null);
+        for (var i = 0; i < 100 && (vm.GitHubBusy || vm.GitHubResult is "" or "Working…"); i++)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            await Task.Delay(50);
+        }
+
+        Assert.True(vm.McpServers.Single(o => o.Id == "github").IsEnabled, vm.GitHubResult);
+        Assert.Contains("Agent tools: GitHub is now ticked", vm.GitHubResult);
+        Assert.True(ReviewFixTests.GitHubEntry(kilo)!["enabled"]!.GetValue<bool>());
+
+        // What a model load (or "Apply tools to Kilo now") writes next.
+        var r = new KiloSyncService(null).ApplyFeatures(kilo, ReviewFixTests.FeaturesFrom(vm));
+        Assert.True(r.Ok, r.Message);
+        Assert.True(ReviewFixTests.GitHubEntry(kilo)!["enabled"]!.GetValue<bool>());
+    }
 }
