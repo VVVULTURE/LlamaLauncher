@@ -136,6 +136,13 @@ public sealed class RunHistoryService
                               // -ot overrides and --mmproj in extra args change VRAM use too.
                               cfg.ExtraArgs?.Trim() ?? string.Empty);
 
+        // Flash attention off needs bigger compute buffers, and a split (non-unified) KV cache with
+        // several slots is sized differently. Only appended when off (both default on), so existing
+        // measurements of default profiles stay valid. Threads, --cache-reuse, --perf and --jinja
+        // don't change GPU memory and are deliberately not part of the signature.
+        if (!cfg.FlashAttention) sig += "|no-fa";
+        if (!cfg.KvUnified) sig += "|kv-split";
+
         // Which GPUs and how the model is split change the total too (each GPU has its own
         // buffers). Only appended when set, so single-GPU profiles keep their measurements.
         var hasGpuSettings = !string.IsNullOrWhiteSpace(cfg.GpuDevices) || !string.IsNullOrWhiteSpace(cfg.SplitMode)

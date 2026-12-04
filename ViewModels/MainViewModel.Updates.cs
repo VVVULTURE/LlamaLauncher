@@ -185,6 +185,13 @@ public sealed partial class MainViewModel
             return;
         }
 
+        if (UpdateService.SelfUpgradeBlocker(pending.Kind) is { } blocker)
+        {
+            AppendLog(blocker);
+            UpdateDetail = blocker;
+            return;
+        }
+
         UpdateBusy = true;
         try
         {
@@ -201,7 +208,9 @@ public sealed partial class MainViewModel
 
             var file = await _updates.DownloadAsync(asset, progress);
             UpdateDetail = "Installing...";
-            AppendLog($"Downloaded and verified {asset.Name}.");
+            AppendLog(asset.Sha256 is null
+                ? $"Downloaded {asset.Name}. Its size matches the release, but GitHub published no SHA-256 for it, so its content wasn't checked."
+                : $"Downloaded {asset.Name}; size and SHA-256 match the release.");
 
             PersistSettings();
             var start = await _updates.StartUpgradeAsync(pending.Kind, file);

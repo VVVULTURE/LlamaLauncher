@@ -834,7 +834,7 @@ public sealed class KiloSyncService
                 var backup = path + BackupSuffix;
                 if (!File.Exists(backup))
                 {
-                    File.Copy(path, backup, overwrite: false);
+                    AtomicFile.Copy(path, backup, overwrite: false);
                     backupNote = $"original saved as {backup}";
                 }
             }

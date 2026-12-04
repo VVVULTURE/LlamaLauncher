@@ -18,7 +18,8 @@ public sealed record RigGpu(int Index, string Name, double MemoryGb);
 /// <param name="Mode">"layer", "row" or "none" (main GPU only).</param>
 /// <param name="Main">The GPU that holds everything with "none", and the scratch buffers with "row".</param>
 /// <param name="CustomSplit">True when the shares come from the profile's tensor split, not the card sizes.</param>
-/// <param name="SplitNote">Set when the tensor split's count doesn't match the GPUs in use (how it was applied).</param>
+/// <param name="SplitNote">How a setting that doesn't fit the machine was applied: a tensor split whose count doesn't
+/// match the GPUs in use, a main GPU the profile doesn't use, an unknown split mode, or GPUs that aren't there.</param>
 public sealed record GpuPlan(IReadOnlyList<RigGpu> Gpus, IReadOnlyList<double> Shares, string Mode, RigGpu? Main, bool CustomSplit,
                              string? SplitNote = null)
 {
@@ -57,7 +58,10 @@ public sealed record GpuPlan(IReadOnlyList<RigGpu> Gpus, IReadOnlyList<double> S
     {
         if (Unknown) return string.Empty;
         if (Mode == GpuPlanner.ModeNone || Gpus.Count == 1)
-            return $"On GPU {(Main ?? Gpus[0]).Index} only ({(Main ?? Gpus[0]).Name}).";
+        {
+            var single = $"On GPU {(Main ?? Gpus[0]).Index} only ({(Main ?? Gpus[0]).Name}).";
+            return SplitNote is null ? single : single + " " + SplitNote;
+        }
 
         var ci = CultureInfo.InvariantCulture;
         var list = GpuPlanner.JoinIndices(Gpus.Select(g => g.Index));
@@ -83,27 +87,42 @@ public static class GpuPlanner
         if (rig.Count == 0)
             return new GpuPlan(Array.Empty<RigGpu>(), Array.Empty<double>(), mode, null, false);
 
+        var ci0 = CultureInfo.InvariantCulture;
+        var notes = new List<string>();
         var wanted = ParseDevices(cfg.GpuDevices);
         var used = wanted.Count == 0
             ? rig.OrderBy(g => g.Index).ToList()
             : rig.Where(g => wanted.Contains(g.Index)).OrderBy(g => g.Index).ToList();
-        if (used.Count == 0) used = rig.OrderBy(g => g.Index).ToList(); // none of the chosen GPUs exist
+        if (used.Count == 0)
+        {
+            used = rig.OrderBy(g => g.Index).ToList();
+            notes.Add($"None of the chosen GPUs ({JoinIndices(wanted)}) were found; the estimate uses every GPU.");
+        }
 
-        var main = used.FirstOrDefault(g => g.Index == cfg.MainGpu) ?? used[0];
+        var main = used.FirstOrDefault(g => g.Index == cfg.MainGpu);
+        if (main is null && cfg.MainGpu >= 0)
+            notes.Add($"Main GPU {cfg.MainGpu.ToString(ci0)} isn't one of the GPUs this profile uses, so llama-server " +
+                      $"uses GPU {used[0].Index.ToString(ci0)} as the main GPU.");
+        main ??= used[0];
+
+        var typedMode = (cfg.SplitMode ?? string.Empty).Trim();
+        if (typedMode.Length > 0 && !string.Equals(typedMode, mode, StringComparison.OrdinalIgnoreCase))
+            notes.Add($"Split mode \"{typedMode}\" isn't layer, row or none, so it is left out and llama-server splits by layer.");
+
+        string? Notes() => notes.Count == 0 ? null : string.Join(" ", notes);
 
         if (mode == ModeNone || used.Count == 1)
-            return new GpuPlan(used, used.Select(g => ReferenceEquals(g, main) ? 1d : 0d).ToList(), mode, main, false);
+            return new GpuPlan(used, used.Select(g => ReferenceEquals(g, main) ? 1d : 0d).ToList(), mode, main, false, Notes());
 
         var custom = ParseSplit(cfg.TensorSplit);
-        string? note = null;
         if (custom is not null && custom.Count != used.Count)
         {
             // llama.cpp reads -ts per device in use: missing entries are 0 (no layers on that GPU)
             // and extra ones are ignored. Mirror that instead of guessing a different split.
             var ci = CultureInfo.InvariantCulture;
-            note = custom.Count < used.Count
+            notes.Add(custom.Count < used.Count
                 ? $"The tensor split has {custom.Count.ToString(ci)} value(s) for {used.Count.ToString(ci)} GPUs; llama-server gives the rest no layers."
-                : $"The tensor split has {custom.Count.ToString(ci)} values for {used.Count.ToString(ci)} GPUs; llama-server ignores the extra ones.";
+                : $"The tensor split has {custom.Count.ToString(ci)} values for {used.Count.ToString(ci)} GPUs; llama-server ignores the extra ones.");
             custom = custom.Concat(Enumerable.Repeat(0d, Math.Max(0, used.Count - custom.Count))).Take(used.Count).ToList();
             if (custom.Sum() <= 0) custom = null; // all zero: llama.cpp falls back to its default split
         }
@@ -122,7 +141,7 @@ public static class GpuPlanner
             shares = used.Select(g => sum > 0 ? g.MemoryGb / sum : 1d / used.Count).ToList();
         }
 
-        return new GpuPlan(used, shares, mode, main, isCustom, note);
+        return new GpuPlan(used, shares, mode, main, isCustom, Notes());
     }
 
     /// <summary>"" and "layer" mean layer split (llama.cpp's default); anything else unknown is treated the same.</summary>

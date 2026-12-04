@@ -40,7 +40,9 @@ public sealed class LlamaServerLauncher
 
     /// <param name="caps">What the target llama-server build accepts; null treats it as a
     /// pre-<c>--load-mode</c> build. <see cref="Start"/> detects it from the executable.</param>
-    public string BuildArguments(ModelConfig cfg, string modelsFolder, ServerCapabilities? caps = null)
+    /// <param name="serverDirectory">llama-server's working directory, to check a relative --mmproj path; null skips that check.</param>
+    public string BuildArguments(ModelConfig cfg, string modelsFolder, ServerCapabilities? caps = null,
+                                 string? serverDirectory = null)
     {
         caps ??= ServerCapabilities.Legacy;
         var modelPath = Path.Combine(modelsFolder, cfg.FileName);
@@ -111,7 +113,7 @@ public sealed class LlamaServerLauncher
             Add($"--presence-penalty {cfg.PresencePenalty.ToString(Ci)}");
         }
 
-        var extra = ExtraArgs.Expand(cfg.ExtraArgs, modelsFolder);
+        var extra = ExtraArgs.Expand(cfg.ExtraArgs, modelsFolder, serverDirectory, out _);
         if (extra.Length > 0) Add(extra);
 
         return sb.ToString().TrimEnd();
@@ -253,7 +255,8 @@ public sealed class LlamaServerLauncher
             throw new FileNotFoundException($"Model file not found: {modelPath}. The running server was left as is.");
 
         var caps = ServerCapabilities.Detect(serverExePath, out var capsWarning);
-        var args = BuildArguments(cfg, modelsFolder, caps);
+        var serverDirectory = Path.GetDirectoryName(serverExePath) ?? Environment.CurrentDirectory;
+        var args = BuildArguments(cfg, modelsFolder, caps, serverDirectory);
 
         Stop(); // guarantee a single running server (the lock is re-entrant)
 
@@ -265,7 +268,7 @@ public sealed class LlamaServerLauncher
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true,
-            WorkingDirectory = Path.GetDirectoryName(serverExePath) ?? Environment.CurrentDirectory
+            WorkingDirectory = serverDirectory
         };
         var env = BuildEnvironment(cfg);
         foreach (var (key, value) in env) psi.Environment[key] = value;
@@ -285,10 +288,11 @@ public sealed class LlamaServerLauncher
         _process = process;
 
         foreach (var (key, value) in env) OutputReceived?.Invoke($"> {key}={value}");
-        OutputReceived?.Invoke($"> {QuoteArg(serverExePath)} {args}");
+        // Masked: Extra Arguments may carry --api-key, --hf-token or a URL with a password, and the log can be copied.
+        OutputReceived?.Invoke(SecretMask.MaskCommandLine($"> {QuoteArg(serverExePath)} {args}"));
         if (capsWarning is not null) OutputReceived?.Invoke("WARNING: " + capsWarning);
         if (caps.LoadModeNote(cfg.NoMmap, cfg.Mlock) is { } loadNote) OutputReceived?.Invoke("NOTE: " + loadNote);
-        ExtraArgs.Expand(cfg.ExtraArgs, modelsFolder, out var note);
+        ExtraArgs.Expand(cfg.ExtraArgs, modelsFolder, serverDirectory, out var note);
         if (note is not null) OutputReceived?.Invoke("NOTE: " + note);
     }
 

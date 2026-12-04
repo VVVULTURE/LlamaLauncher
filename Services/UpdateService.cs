@@ -341,6 +341,47 @@ public sealed class UpdateService
     // ---- Upgrade -----------------------------------------------------------
 
     /// <summary>
+    /// Why this copy can't replace itself, checked before anything is downloaded, or null.
+    /// A portable exe needs to write next to itself, and a Linux tarball install needs the folder
+    /// that holds the app folder (the new release is unpacked beside it and swapped in), which
+    /// isn't writable for a copy unpacked into /opt or /usr/local.
+    /// </summary>
+    public static string? SelfUpgradeBlocker(InstallKind kind)
+    {
+        string? folder = kind switch
+        {
+            InstallKind.WindowsPortable => Path.GetDirectoryName(Environment.ProcessPath ?? string.Empty),
+            InstallKind.LinuxTarball => Path.GetDirectoryName(AppContext.BaseDirectory.TrimEnd('/', '\\')),
+            _ => null
+        };
+        if (folder is null) return null;
+        if (folder.Length == 0 || !CanWriteTo(folder))
+            return $"LlamaLauncher can't update itself here because {(folder.Length == 0 ? "its folder" : folder)} isn't writable " +
+                   "for your account. Download the new version from the release page and replace this copy " +
+                   (kind == InstallKind.LinuxTarball ? "(or use the .deb package)." : "by hand.");
+        return null;
+    }
+
+    /// <summary>True when a file can be created (and removed) in <paramref name="folder"/>.</summary>
+    internal static bool CanWriteTo(string folder)
+    {
+        var probe = Path.Combine(folder, ".llamalauncher-write-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+        finally
+        {
+            try { if (File.Exists(probe)) File.Delete(probe); } catch (Exception) { /* best effort */ }
+        }
+    }
+
+    /// <summary>
     /// Starts the upgrade from a downloaded file. When the result says ExitApp, the caller
     /// must close the app promptly; the installer or swap script finishes the job and
     /// relaunches the new version.

@@ -12,8 +12,10 @@ namespace LlamaLauncher.Services;
 /// files such as a vision projector without a machine-specific path:
 /// <c>--mmproj "{models}/mmproj-Qwen3.8-27B-BF16.gguf"</c>. An unquoted use is quoted
 /// automatically when the folder contains spaces, so the path stays one argument.</item>
-/// <item>If <c>--mmproj</c> names a file that isn't there, it is dropped (with
-/// <c>--no-mmproj-offload</c>), so the model still starts, just without image input.</item>
+/// <item>If <c>--mmproj</c> names a file that isn't there, it is dropped together with
+/// <c>--no-mmproj-offload</c> (which means nothing without a projector), so the model still
+/// starts, just without image input. A relative path is checked against llama-server's folder
+/// (its working directory) when that is known.</item>
 /// </list>
 /// </summary>
 public static partial class ExtraArgs
@@ -34,6 +36,14 @@ public static partial class ExtraArgs
 
     /// <summary>Expands <paramref name="extra"/>; <paramref name="note"/> explains anything dropped.</summary>
     public static string Expand(string? extra, string? modelsFolder, out string? note)
+        => Expand(extra, modelsFolder, serverDirectory: null, out note);
+
+    /// <summary>
+    /// Expands <paramref name="extra"/>; <paramref name="note"/> explains anything dropped.
+    /// <paramref name="serverDirectory"/> is llama-server's working directory, used to check a
+    /// relative <c>--mmproj</c> path; null leaves relative paths unchecked.
+    /// </summary>
+    public static string Expand(string? extra, string? modelsFolder, string? serverDirectory, out string? note)
     {
         note = null;
         if (string.IsNullOrWhiteSpace(extra)) return string.Empty;
@@ -47,8 +57,11 @@ public static partial class ExtraArgs
         if (match.Success)
         {
             var path = match.Groups["path"].Value;
-            // Relative paths resolve against llama-server's own folder, so only check absolute ones.
-            if (Path.IsPathRooted(path) && !File.Exists(path))
+            // Relative paths resolve against llama-server's working directory (its own folder).
+            var resolved = Path.IsPathRooted(path) ? path
+                : string.IsNullOrWhiteSpace(serverDirectory) || path.Length == 0 ? null
+                : Path.Combine(serverDirectory, path);
+            if (resolved is not null && !File.Exists(resolved))
             {
                 result = result.Remove(match.Index, match.Length);
                 result = NoMmprojOffload().Replace(result, string.Empty);

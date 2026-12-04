@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -26,6 +27,11 @@ public sealed class ChatTemplateService
         @"['""]\s*\)\s*-?\}\}",
         RegexOptions.Compiled);
 
+    // Any other raise_exception('...') left in the template, to name in the result.
+    private static readonly Regex OtherRaise = new(
+        @"raise_exception\(\s*(?:'(?<m>[^']*)'|""(?<m>[^""]*)"")",
+        RegexOptions.Compiled);
+
     public sealed record Result(bool Ok, string Message, string? OutputPath = null);
 
     /// <summary>
@@ -43,22 +49,35 @@ public sealed class ChatTemplateService
         var found = RaiseGuard.Matches(template).Count;
         var patched = RaiseGuard.Replace(template, string.Empty);
 
+        string? backupNote = null;
         try
         {
-            var dir = Path.GetDirectoryName(outputPath);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-            File.WriteAllText(outputPath, patched);
+            // The file may have been edited by hand since the last fix: keep that version.
+            string? backup = null;
+            if (File.Exists(outputPath) && File.ReadAllText(outputPath) != patched)
+            {
+                backup = outputPath + ".bak";
+                backupNote = $" The previous file differed and was kept as {backup}.";
+            }
+            AtomicFile.WriteAllText(outputPath, patched, backup);
         }
         catch (Exception ex)
         {
             return new Result(false, $"Could not write template: {ex.Message}");
         }
 
+        // Guards worded differently are left in place (they may be wanted), but named.
+        var others = OtherRaise.Matches(patched).Select(m => m.Groups["m"].Value.Trim())
+                               .Where(m => m.Length > 0).Distinct().Take(3).ToList();
+        var othersNote = others.Count == 0
+            ? string.Empty
+            : $" Other raise_exception checks were left in place: {string.Join("; ", others.Select(o => "\"" + o + "\""))}." +
+              " If one of these is the 400 you see, edit the file by hand.";
+
         return new Result(true,
-            found == 0
+            (found == 0
                 ? "No message-order guards found; wrote template unchanged (the 400 may have another cause)."
-                : $"Removed {found} guard(s); wrote patched template.",
+                : $"Removed {found} guard(s); wrote patched template.") + othersNote + backupNote,
             outputPath);
     }
 

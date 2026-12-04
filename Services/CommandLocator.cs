@@ -29,7 +29,7 @@ internal static class CommandLocator
             if (string.IsNullOrWhiteSpace(part)) continue;
             foreach (var raw in part.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                var dir = Environment.ExpandEnvironmentVariables(raw.Trim('"'));
+                var dir = ExpandHome(Environment.ExpandEnvironmentVariables(raw.Trim('"')));
                 if (dir.Length > 0 && seen.Add(dir)) dirs.Add(dir);
             }
         }
@@ -43,7 +43,7 @@ internal static class CommandLocator
     public static string? Find(string command)
     {
         if (string.IsNullOrWhiteSpace(command)) return null;
-        command = command.Trim();
+        command = ExpandHome(command.Trim());
 
         if (command.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]) >= 0)
             return Candidates(command).FirstOrDefault(File.Exists);
@@ -61,6 +61,15 @@ internal static class CommandLocator
     }
 
     public static bool Exists(string command) => Find(command) is not null;
+
+    /// <summary>"~" or "~/x" (also "~\x") is the home folder, as a shell would read it in an MCP command.</summary>
+    internal static string ExpandHome(string path)
+    {
+        if (path.Length == 0 || path[0] != '~') return path;
+        if (path.Length > 1 && path[1] != '/' && path[1] != '\\') return path; // ~user isn't expanded
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return string.IsNullOrEmpty(home) ? path : home + path[1..];
+    }
 
     private static IEnumerable<string> Candidates(string path)
     {

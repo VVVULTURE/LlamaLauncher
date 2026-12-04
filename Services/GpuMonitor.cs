@@ -86,6 +86,8 @@ public sealed class GpuMonitor : IDisposable
             var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
             process.OutputDataReceived += (_, e) =>
             {
+                // Lines still buffered from a process that was replaced are ignored.
+                if (!ReferenceEquals(process, _process)) return;
                 if (e.Data is not null && TryParse(e.Data, out var sample))
                 {
                     Available = true;
@@ -100,13 +102,20 @@ public sealed class GpuMonitor : IDisposable
                 Unavailable?.Invoke("nvidia-smi stopped");
                 ScheduleRetry();
             };
+            // Set before Start: an nvidia-smi that fails at once (no driver) can exit, and raise
+            // Exited, before Start returns; that exit must still be reported and retried.
+            _process = process;
             process.Start();
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            _process = process;
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or PlatformNotSupportedException)
         {
+            if (_process is { } failed)
+            {
+                _process = null;
+                failed.Dispose();
+            }
             Available = false;
             Unavailable?.Invoke("nvidia-smi not found");
             ScheduleRetry();

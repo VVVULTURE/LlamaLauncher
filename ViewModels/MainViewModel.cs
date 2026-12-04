@@ -278,7 +278,9 @@ public sealed partial class MainViewModel : ObservableObject
             AppendLog("WARNING: " + loadWarning);
         if (_history?.LoadWarning is { } historyWarning)
             AppendLog("WARNING: " + historyWarning);
-        AppendLog($"Loaded {Models.Count} profile(s){HiddenNote}; models folder: {ModelsFolder}.");
+        AppendLog(string.IsNullOrWhiteSpace(ModelsFolder)
+            ? $"Loaded {Models.Count} profile(s){HiddenNote}. No models folder is set yet: choose it in ⚙ Setup → llama.cpp."
+            : $"Loaded {Models.Count} profile(s){HiddenNote}; models folder: {ModelsFolder}.");
         WriteIni(announce: true);
     }
 
@@ -332,18 +334,31 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>Persists the JSON config and, when enabled, rewrites the native llama-server INI preset.</summary>
-    private void SaveConfig()
+    /// <summary>
+    /// Why the last save of the settings file failed, or null when it is saved. While set,
+    /// <see cref="HasUnsavedEdits"/> stays true so closing the window asks first.
+    /// </summary>
+    public string? ConfigSaveError { get; private set; }
+
+    /// <summary>Writes the settings file (and the preset). Returns false when the file couldn't be written.</summary>
+    private bool SaveConfig()
     {
+        var ok = true;
         try
         {
             _configService.Save(_config);
+            ConfigSaveError = null;
         }
         catch (Exception ex)
         {
-            // A locked or full disk must not crash the app (several callers are async void).
-            AppendLog($"Could not save settings to {_configService.ConfigPath}: {ex.Message}");
+            // A locked or full disk must not crash the app (several callers are async void),
+            // but the failure is remembered so the app isn't closed as if everything was saved.
+            ConfigSaveError = $"Could not save settings to {_configService.ConfigPath}: {ex.Message}";
+            AppendLog(ConfigSaveError);
+            ok = false;
         }
         WriteIni(announce: false);
+        return ok;
     }
 
     private string ResolveIniPath()
@@ -516,7 +531,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Dictionary<string, ModelConfig> _drafts = new(StringComparer.Ordinal);
 
     /// <summary>True when any profile has edits that haven't been saved.</summary>
-    public bool HasUnsavedEdits => Editor is { IsDirty: true } || _drafts.Count > 0;
+    public bool HasUnsavedEdits => Editor is { IsDirty: true } || _drafts.Count > 0 || ConfigSaveError is not null;
 
     /// <summary>Profile names with unsaved edits, for the close prompt.</summary>
     public IReadOnlyList<string> UnsavedProfileNames
@@ -527,6 +542,8 @@ public sealed partial class MainViewModel : ObservableObject
             if (Editor is { IsDirty: true } && _editorKey is not null && !names.Contains(_editorKey))
                 names.Add(_editorKey);
             names.Sort(StringComparer.OrdinalIgnoreCase);
+            if (ConfigSaveError is not null)
+                names.Add("(the settings file itself: the last save failed)");
             return names;
         }
     }
@@ -537,8 +554,12 @@ public sealed partial class MainViewModel : ObservableObject
             _drafts[_editorKey] = editor.ToModel();
     }
 
-    /// <summary>Saves every profile with unsaved edits (used when closing the window).</summary>
-    public void SaveAllUnsavedEdits()
+    /// <summary>
+    /// Saves every profile with unsaved edits (used when closing the window). Returns false when
+    /// the settings file couldn't be written (<see cref="ConfigSaveError"/> says why); the edits
+    /// are then still in memory and <see cref="HasUnsavedEdits"/> stays true.
+    /// </summary>
+    public bool SaveAllUnsavedEdits()
     {
         StashEditorDraft();
         _editorKey = null;
@@ -558,7 +579,10 @@ public sealed partial class MainViewModel : ObservableObject
             AppendLog($"Saved profile \"{newKey}\".");
         }
         _drafts.Clear();
-        SaveConfig();
+        var saved = SaveConfig();
+        // The editor's edits are in the config now; it no longer differs from what is saved.
+        if (saved && Editor is not null) Editor.IsDirty = false;
+        return saved;
     }
 
     private void BuildEditor()
@@ -639,7 +663,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Load saves first when the profile has unsaved or first-time settings.</summary>
     private bool CanLoad()
-        => !_starting
+        => !_starting && !_syncingAgents
            && Editor is not null
            && _selectedModel is not null && _onDisk.Contains(_selectedModel.FileName);
 
@@ -938,9 +962,16 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>True while a Load is stopping the old server and starting the new one.</summary>
     private bool _starting;
 
+    /// <summary>
+    /// True while a finished Load is still updating the coding agents' configs. A second Load
+    /// then waits, so the first load's sync can't write its model into the agents after the
+    /// second one's.
+    /// </summary>
+    private bool _syncingAgents;
+
     private async void LoadModel()
     {
-        if (_starting || Editor is null || _selectedModel is null) return;
+        if (_starting || _syncingAgents || Editor is null || _selectedModel is null) return;
 
         var started = false;
         try
@@ -996,7 +1027,17 @@ public sealed partial class MainViewModel : ObservableObject
             Telemetry.OnServerStarted(cfg.Clone(), MonitoredGpusFor(cfg));
             OnRunningProfileChanged();
 
-            await SyncAgentsAfterLoadAsync(cfg);
+            _syncingAgents = true;
+            RaiseCommands();
+            try
+            {
+                await SyncAgentsAfterLoadAsync(cfg);
+            }
+            finally
+            {
+                _syncingAgents = false;
+                RaiseCommands();
+            }
         }
         catch (Exception ex) when (!started)
         {

@@ -10,10 +10,10 @@ namespace LlamaLauncher.Tests;
 /// </summary>
 public class SystemUserEnvironmentTests
 {
-    [Fact]
+    // Elsewhere the class only changes this process, so there is nothing persistent to check.
+    [WindowsFact]
     public void ValueIsPersistedForNewProcesses_AndCanBeDeleted()
     {
-        if (!OperatingSystem.IsWindows()) return;   // elsewhere the class only changes this process
 
         var name = "LLAMALAUNCHER_TEST_" + Guid.NewGuid().ToString("N")[..12].ToUpperInvariant();
         var env = new SystemUserEnvironment();

@@ -230,9 +230,12 @@ detected (5 files differ), so the comparison is able to fail. This harness lives
 dotnet test tests/LlamaLauncher.Tests
 ```
 
-92 tests: 35 sync-service (incl. default-path), 10 real-Kilo, 3 end-to-end, 2 settings-persistence, 4 UI, and 38 for GitHub authentication (see GITHUB_AUTH.md). The real-Kilo
-and end-to-end tests are skipped automatically when Kilo is not installed. They need `node` for the
-MCP fixture and take about 1.5 minutes.
+The Kilo tests are in `KiloSyncServiceTests` (sync service, including default paths),
+`KiloCompatibilityTests`, `KiloRealCliTests` (real Kilo), `KiloEndToEndTests`,
+`KiloSettingsPersistenceTests` and `UiSmokeTests`; GitHub authentication has its own (see GITHUB_AUTH.md).
+`dotnet test` prints the current count, so it isn't repeated here. The real-Kilo and end-to-end tests
+are reported as skipped when Kilo is not installed, and the ones that start an MCP fixture are also
+skipped when `node` isn't on PATH. With both installed they take about 1.5 minutes.
 
 ## Feature tracking
 
